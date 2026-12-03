@@ -4,6 +4,8 @@ One source home for the shared financial service and its **original Vue back off
 
 Start with [AGENTS](AGENTS.md), then the [current source and policy map](docs/current-state-and-policy-map.md). Refresh actual checkout/branches/PRs before work; preserve unique progress and compare the existing implementation before interpreting an old plan as unfinished code.
 
+Entroqi maintainers start company work with the [Entroqi master guide](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/plan-index.md) using authorized access, then follow the Credits guides below.
+
 ## Guiding document map
 
 | Question | Authority |

@@ -1,6 +1,8 @@
 # Credits platform instructions
 
-Updated 12 November 2026. This public repository owns the Credits service at `src/` and the original Vue/Naive UI/ECharts console at `back-office/`. Read [README](README.md) → [current source/policy map](docs/current-state-and-policy-map.md) → the selected existing contract/spec/runbook. Read [console-specific instructions](back-office/AGENTS.md) before UI work.
+Updated 4 December 2026. For Entroqi company work, start by reading the [Entroqi master guide](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/plan-index.md) using authorized access. In the shared workspace it is in `ai-native-simulation-platform/docs/plan-index.md`. For a standalone public Credits checkout, the [README](README.md) and [current source/policy map](docs/current-state-and-policy-map.md) provide the complete local starting path.
+
+This public repository owns the Credits service at `src/` and the original Vue/Naive UI/ECharts console at `back-office/`. Read the current source/policy map and selected existing contract or runbook. Read [console-specific instructions](back-office/AGENTS.md) before UI work.
 
 ## Resume without repeating or overwriting work
 
@@ -20,6 +22,8 @@ The source/policy map distinguishes mounted/qualified behavior from retained his
 ## Documentation and verification
 
 The [source/policy map](docs/current-state-and-policy-map.md) owns current standalone status and the document library. [First-web readiness](docs/first-web-release-readiness.md) owns finance workflow/release gates; existing task specs describe their bounded work, not another company queue. Runbook commands stay in deployment/recovery/console guides; dated verification remains dated; the old host-app executable plan is historical policy provenance only.
+
+For Entroqi changes, follow the [documentation hierarchy](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/plan-index.md#documentation-hierarchy-and-updates). Update the owned Credits documents and check parent links when scope, ownership or navigation changes. Record private coordination evidence in the authorized company repository.
 
 Update the relevant existing contract before runtime changes and current status/evidence afterward. Preserve acceptance/financial rules and source history. For documentation-only work, check Markdown/navigation, current-versus-historical labels, ownership and preserved source/lock/schema/policy trees. Reuse matching source-bound runtime evidence instead of rerunning unchanged type/unit/MySQL/browser/container suites. Documentation-only source descendants must not be described as having been tested by an older runtime CI head. Canonical runtime/configuration/dependency/schema/policy changes still need relevant full existing checks; diagnose failures before retrying.
 
