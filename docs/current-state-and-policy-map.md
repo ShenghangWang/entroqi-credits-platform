@@ -2,7 +2,11 @@
 
 Organized12 November 2026. This is the current standalone implementation/status authority and document library. [AGENTS](../AGENTS.md) owns agent behavior; [first-web readiness](first-web-release-readiness.md) owns finance workflow and remaining activation gates. Existing task specs are bounded execution records, not another company backlog.
 
+For authorized Entroqi maintainers, the [Entroqi master guide](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/plan-index.md) routes company work here. Credits service deployment and recovery procedures are in [the local service runbook](deployment.md).
+
 ## Resume baseline and evidence
+
+The public dependency candidate [PR 5](https://github.com/ShenghangWang/entroqi-credits-platform/pull/5) updates the Fastify Static `glob` override. Verification passed on `bf32e208c72269fad0e4cd0af5f863fbd6ec1c75`. Check the PR and the fetched branch before selecting source. [Credits verification](https://github.com/ShenghangWang/entroqi-credits-platform/actions/runs/46725391092)
 
 At the fetched November 12 inventory, integrated main is `578a396e21949c0b1f1af7158e93d2e9aaefc45f`, with backend and original `back-office/` together. Its tracked runtime tree equals the compatible company pin `ffa9239`. No open runtime PR was observed; this guidance organization is a documentation-only branch/descendant. Refresh actual heads/PRs/local changes/stashes/worktrees before choosing source. Do not interpret this dated snapshot as permission to overwrite later unique work or retire retained refs.
 
