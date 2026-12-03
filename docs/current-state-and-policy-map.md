@@ -8,6 +8,8 @@ For authorized Entroqi maintainers, the [Entroqi master guide](https://github.co
 
 The public dependency candidate [PR 5](https://github.com/ShenghangWang/entroqi-credits-platform/pull/5) updates the Fastify Static `glob` override. Verification passed on `bf32e208c72269fad0e4cd0af5f863fbd6ec1c75`. Check the PR and the fetched branch before selecting source. [Credits verification](https://github.com/ShenghangWang/entroqi-credits-platform/actions/runs/46725391092)
 
+The [4 December finance workflow rehearsal](first-web-release-readiness.md#finance-workflow-rehearsal-4-december-2026) records the disposable MySQL and original-console checks on that same runtime revision, along with the remaining merchant gates.
+
 At the fetched November 12 inventory, integrated main is `578a396e21949c0b1f1af7158e93d2e9aaefc45f`, with backend and original `back-office/` together. Its tracked runtime tree equals the compatible company pin `ffa9239`. No open runtime PR was observed; this guidance organization is a documentation-only branch/descendant. Refresh actual heads/PRs/local changes/stashes/worktrees before choosing source. Do not interpret this dated snapshot as permission to overwrite later unique work or retire retained refs.
 
 The original console history through `64275f2` is already imported without squashing; the old standalone repository is a provenance archive. Reuse the maintained original UI and policies. The original extraction commit and manifests retain provenance; never rerun extraction over adaptations or start another console/auth/billing implementation.

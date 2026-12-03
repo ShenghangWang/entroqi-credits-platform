@@ -52,3 +52,9 @@ Consequential changes show the named operator, time, exact combination/period, r
 ## Final local evidence, 3 November 2026
 
 Simulation verification `docs/verification/company-bundles-2026-11-03.md` records612Simulation tests,181Credits unit/62MySQL tests,51Atlas tests, original console regression, root and `/simulation/` integrated browser/API workflows, and package relocation/restore proof. Snapshot/receipt reuse and concurrent-overlap regressions pass. Production hosting/mail/AI/merchant, physical-device/user/expert and off-host restore qualification remain separate. No real prices, discounts or payments were activated.
+
+## Finance workflow rehearsal, 4 December 2026
+
+The qualified Credits revision `bf32e208c72269fad0e4cd0af5f863fbd6ec1c75` passed 186 unit tests and 64 MySQL integration tests against a disposable database. The original console browser checks covered the four price periods, draft and confirmed publication, named-owner audit records and publication of exact-set bundle discounts. The quote and settlement checks covered current published prices, retained accepted totals, failed and repeated payment events, separate per-app grants, refund revocation and replay after refund. [Credits runtime CI](https://github.com/ShenghangWang/entroqi-credits-platform/actions/runs/46725391092)
+
+The rehearsal used fixture offers and trusted fixture settlement. Provider sandbox verification still requires the selected merchant adapter and credentials. Before collection opens, approve the actual prices and discounts and verify checkout creation, signed callbacks, refund handling and provider reconciliation against the accepted quote.
