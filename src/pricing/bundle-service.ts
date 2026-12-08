@@ -72,7 +72,10 @@ export class VerifiedBundleSettlementWriter {
  async apply(event:unknown){
   const proof=await this.verify(event);
   if(!proof||!/^[a-z0-9-]{1,40}$/.test(proof.provider)||![proof.eventId,proof.paymentId].every(id=>typeof id==='string'&&/^[A-Za-z0-9_:.-]{1,160}$/.test(id))||!/^[a-f0-9-]{36}$/.test(proof.quoteId)||!['paid','refunded'].includes(proof.state)||proof.currency!=='CNY'||!/^[1-9]\d{0,15}$/.test(proof.amountMinor)||!Number.isSafeInteger(proof.paidAt)||proof.paidAt<0)throw new BadRequestError('Invalid verified aggregate evidence');
-  return this.db.withTransaction(async c=>{
+  return this.db.withTransaction(c=>this.applyVerified(c,proof));
+ }
+ /** Trusted in-process provider coordinator. */
+ async applyVerified(c:DatabaseClient,proof:VerifiedSettlement) {
    const replay=await action(c,'bundle-settlement',createHash('sha256').update(proof.provider+':'+proof.eventId).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5'),proof);if(replay)return replay;
    const row=(await c.query<{snapshot:string|BundleQuote}>('select snapshot from bundle_quotes where id=$1 for update',[proof.quoteId])).rows[0];if(!row)throw new NotFoundError('Bundle quote unavailable');
    const q=decode(row.snapshot);
@@ -95,6 +98,5 @@ export class VerifiedBundleSettlementWriter {
    const response={quoteId:q.quoteId,status,grants};
    const eventKey=createHash('sha256').update(proof.provider+':'+proof.eventId).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5');
    await finish(c,'bundle-settlement',eventKey,response);return response;
-  });
  }
 }

@@ -634,6 +634,40 @@ MIGRATIONS.push({name:'000017_company_bundles',statements:[
 ]});
 DOWN_TABLES.unshift('bundle_payments','bundle_quote_items','bundle_quotes','bundle_rule_versions','bundle_rules');
 
+MIGRATIONS.push({name:'000018_alipay_subscription_orders',statements:[
+ `CREATE TABLE IF NOT EXISTS alipay_subscription_orders (
+  order_no VARCHAR(48) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  payment_mode ENUM('sandbox','production') NOT NULL,
+  app_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  seller_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  quote_kind ENUM('single','bundle') NOT NULL,
+  quote_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  issuer VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  subject VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  application VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  applications JSON NOT NULL,
+  terms_revision VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  amount_minor DECIMAL(16,0) UNSIGNED NOT NULL,
+  quoted_at BIGINT UNSIGNED NOT NULL,
+  created_at BIGINT UNSIGNED NOT NULL,
+  expires_at BIGINT UNSIGNED NOT NULL,
+  period_start BIGINT UNSIGNED NOT NULL,
+  period_end BIGINT UNSIGNED NOT NULL,
+  trade_no VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  notified_paid_at BIGINT UNSIGNED NULL,
+  paid_at BIGINT UNSIGNED NULL,
+  refund_ack TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  status ENUM('awaiting','closed','paid','refund_pending','refunded') NOT NULL,
+  UNIQUE KEY alipay_subscription_quote(payment_mode,quote_kind,quote_id),
+  UNIQUE KEY alipay_subscription_trade(payment_mode,trade_no),
+  INDEX alipay_subscription_customer(issuer,subject,status),
+  FOREIGN KEY(issuer,subject) REFERENCES customer_external_identities(issuer,subject),
+  CONSTRAINT alipay_subscription_amount CHECK(amount_minor>0),
+  CONSTRAINT alipay_subscription_period CHECK(period_end>period_start AND expires_at>created_at)
+ ) ENGINE=InnoDB`
+]});
+DOWN_TABLES.unshift('alipay_subscription_orders');
+
 const MIGRATION_NAMES = MIGRATIONS.map((migration) => migration.name);
 
 function mysqlConfig() {

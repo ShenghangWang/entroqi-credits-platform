@@ -34,7 +34,8 @@
     "fastify": "5.12.7",
     "mysql2": "3.23.1",
     "qrcode": "^1.5.4",
-    "decimal.js": "10.6.0"
+    "decimal.js": "10.6.0",
+    "alipay-sdk": "4.14.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.27.0",

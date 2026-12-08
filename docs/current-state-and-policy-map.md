@@ -10,6 +10,8 @@ The public dependency candidate [PR 5](https://github.com/ShenghangWang/entroqi-
 
 The [4 December finance workflow rehearsal](first-web-release-readiness.md#finance-workflow-rehearsal-4-december-2026) records the disposable MySQL and original-console checks on that same runtime revision, along with the remaining merchant gates.
 
+The [restricted website payment candidate](first-web-release-readiness.md#restricted-website-payment) adds durable Alipay orders and signed callback, query and full-refund handling through the existing settlement writers. The private runtime mounts these routes only with explicit configuration. Local tests covered the SDK signature boundary, actual MySQL, recovery after provider failure, manual renewal and refund replay. A selected merchant, production transaction and payout remain separate observations.
+
 At the fetched November 12 inventory, integrated main is `578a396e21949c0b1f1af7158e93d2e9aaefc45f`, with backend and original `back-office/` together. Its tracked runtime tree equals the compatible company pin `ffa9239`. No open runtime PR was observed; this guidance organization is a documentation-only branch/descendant. Refresh actual heads/PRs/local changes/stashes/worktrees before choosing source. Do not interpret this dated snapshot as permission to overwrite later unique work or retire retained refs.
 
 The original console history through `64275f2` is already imported without squashing; the old standalone repository is a provenance archive. Reuse the maintained original UI and policies. The original extraction commit and manifests retain provenance; never rerun extraction over adaptations or start another console/auth/billing implementation.

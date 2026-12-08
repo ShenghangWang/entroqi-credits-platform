@@ -8,12 +8,15 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
 import type { Database } from "./db/pool.js";
 import { registerIdentityNamespaces, unlinkCompanyApplication } from './customer/identity-namespaces.js';
+import { companyApplications } from './company/registry.js';
+import { registerAlipayOrderRoute } from './checkout/runtime.js';
+import type { AlipayOrders } from './checkout/orders.js';
 
 export type ServiceCredential = {
   token: string; application: string; issuer: string;
   onboarding: "self_service" | "managed";
   identityMode?: 'isolated' | 'company';
-  permissions: ("provision" | "balance" | "close" | "unlink" | "catalog" | "commercial" | "bundles")[];
+  permissions: ("provision" | "balance" | "close" | "unlink" | "catalog" | "commercial" | "bundles" | "checkout")[];
 };
 export function parseCredentials(raw: string): ServiceCredential[] {
   let values: unknown;
@@ -28,11 +31,13 @@ export function parseCredentials(raw: string): ServiceCredential[] {
         typeof c.issuer !== "string" || !/^[A-Za-z0-9:/._-]{1,100}$/.test(c.issuer) ||
         !["self_service", "managed"].includes(c.onboarding) || !Array.isArray(c.permissions) ||
         ![undefined, 'isolated', 'company'].includes(c.identityMode) ||
-        !c.permissions.length || c.permissions.some(p => !["provision", "balance", "close", "unlink", "catalog", "commercial", "bundles"].includes(p))) throw new Error("Invalid service credential");
+        !c.permissions.length || c.permissions.some(p => !["provision", "balance", "close", "unlink", "catalog", "commercial", "bundles", "checkout"].includes(p))) throw new Error("Invalid service credential");
     if (c.identityMode === 'company' && (c.onboarding !== 'self_service' ||
         c.permissions.includes('close') && c.application !== 'company-identity' ||
         c.application === 'company-identity' && c.permissions.some(p => p !== 'close'))) throw new Error('Company closure belongs to the identity authority');
     if (c.identityMode !== 'company' && (c.permissions.includes('unlink') || c.permissions.includes('commercial') || c.permissions.includes('bundles') || c.application === 'company-identity')) throw new Error('Company permission requires company identity mode');
+    if (c.permissions.includes('checkout') && (c.identityMode !== 'company' ||
+        !companyApplications.some(application => application.application === c.application))) throw new Error('Checkout requires a registered company app');
     seen.add(c.token);
   }
   // Credential rotation may change tokens/permissions, never identity ownership.
@@ -47,7 +52,7 @@ export function parseCredentials(raw: string): ServiceCredential[] {
   return values as ServiceCredential[];
 }
 const digest = (value: string) => createHash("sha256").update(value).digest();
-export async function buildPrivateApp(db: Database, supplied: ServiceCredential[], pricingOperators: PricingOperator[] = [], platformOperators: PlatformOperator[] = [], platformOperatorFile?: string) {
+export async function buildPrivateApp(db: Database, supplied: ServiceCredential[], pricingOperators: PricingOperator[] = [], platformOperators: PlatformOperator[] = [], platformOperatorFile?: string, checkout?: AlipayOrders) {
   const credentials = parseCredentials(JSON.stringify(supplied)).map(c => ({ ...c, hash: digest(c.token) }));
   if (credentials.some(c => c.identityMode === 'company')) await registerIdentityNamespaces(db, credentials);
   const app = Fastify({ logger: false, bodyLimit: 4096, requestTimeout: 10_000, ajv: { customOptions: { removeAdditional: false } } });
@@ -116,6 +121,7 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
   registerPricingRoutes(app, db, pricingOperators, credentials);
   registerCommercialRoutes(app,db,credentials);
   registerBundleRoutes(app,db,credentials);
+  if (checkout) registerAlipayOrderRoute(app, checkout, credentials);
   await registerCompanyRoutes(app, db, credentials, platformOperators, platformOperatorFile, pricingOperators.map(item => item.token));
   await app.ready();
   return app;
