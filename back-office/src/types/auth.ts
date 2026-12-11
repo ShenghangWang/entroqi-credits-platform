@@ -27,6 +27,7 @@ export interface LoginRequest {
   username: string
   password: string
   remember?: boolean
+  code?: string
 }
 
 export interface LoginResponse {

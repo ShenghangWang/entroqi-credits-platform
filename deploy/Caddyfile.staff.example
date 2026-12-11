@@ -1,0 +1,38 @@
+# Import as a separate site only after private qualification and both staff enrollments.
+{$CREDITS_STAFF_HOST} {
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		Cache-Control "no-store"
+	}
+
+	@session {
+		path /api/v1/auth/me /api/v1/auth/logout /api/v1/platform/* /api/v1/credits/admin/overview
+		header_regexp staffCookie Cookie "(^|;[[:space:]]*)(__Host-entroqi_credits_staff=[A-Za-z0-9_-]{43})(;|$)"
+	}
+	handle @session {
+		reverse_proxy {$CREDITS_STAFF_UPSTREAM:127.0.0.1:3100} {
+			# Forward only the MFA cookie, even if the upstream is rolled back.
+			header_up Cookie {re.staffCookie.2}
+			header_up -Authorization
+		}
+	}
+
+	@protected path /api/v1/auth/me /api/v1/auth/logout /api/v1/platform/* /api/v1/credits/admin/overview
+	handle @protected {
+		respond "Staff sign-in required" 401
+	}
+
+	@signIn path / /back-office /back-office/login /back-office/recovery /back-office/pricing /back-office/owners /console/assets/* /api/v1/auth/recovery-options /api/v1/auth/totp/login
+	handle @signIn {
+		reverse_proxy {$CREDITS_STAFF_UPSTREAM:127.0.0.1:3100} {
+			header_up X-Entroqi-Staff-Client-IP {remote_host}
+			header_up -Cookie
+			header_up -Authorization
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

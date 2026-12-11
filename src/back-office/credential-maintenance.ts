@@ -2,6 +2,7 @@ import { queueStaffAudit } from './staff-administration.js';
 import { constants } from 'node:fs';
 import { open, lstat, rename, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { randomBytes, randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { userInfo } from 'node:os';
 import { parsePlatformOperators, type PlatformOperator } from './operators.js';
@@ -13,7 +14,7 @@ export async function privateParent(file: string) {
   const stat = await lstat(dirname(file));
   if (!stat.isDirectory() || (stat.mode & 0o077) !== 0 || typeof process.getuid === 'function' && stat.uid !== process.getuid()) throw new Error('Create an owner-only directory (0700) first');
 }
-async function createPrivate(file: string, content: string) {
+export async function createPrivate(file: string, content: string | Buffer) {
   await privateParent(file);
   const handle = await open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   try { await handle.writeFile(content, 'utf8'); await handle.sync(); } finally { await handle.close(); }
@@ -27,9 +28,18 @@ export async function atomicReplace(file: string, content: string) {
   try { await createPrivate(temporary, content); await rename(temporary, file); await syncDirectory(file); }
   finally { await unlink(temporary).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; }); }
 }
-export async function withLock<T>(file: string, operation: () => Promise<T>) {
+export async function withLock<T>(file: string, operation: () => Promise<T>, waitMs = 0) {
   const lock = file + '.lock';
-  await createPrivate(lock, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+  const deadline = performance.now() + waitMs;
+  while (true) {
+    try {
+      await createPrivate(lock, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || performance.now() >= deadline) throw error;
+      await delay(15);
+    }
+  }
   try { return await operation(); }
   finally { await unlink(lock); }
 }
@@ -92,4 +102,26 @@ export async function checkRecoveredCredential(file: string, receipt: string): P
   const found = operators.find(row => row.id === parsed.operatorId);
   const digest = (text: string) => createHash('sha256').update(text).digest();
   return Boolean(found && timingSafeEqual(digest(found.token), digest(parsed.token)));
+}
+
+export function validateStaffHandover(file: string, output: string, reason: string) {
+  const changeReason = reason.trim();
+  if (changeReason.length < 8 || changeReason.length > 160 || [...reason].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
+      [file, `${file}.lock`, `${file}.audit.jsonl`].some(path => resolve(path) === resolve(output))) throw new Error('Specify a separate private output and an approval reference');
+  return changeReason;
+}
+
+export async function provisionStaffReviewer(file: string, operatorId: string, displayName: string, applications: string[], output: string, reason: string) {
+  const changeReason = validateStaffHandover(file, output, reason);
+  return withLock(file, async () => {
+    const document = parseStaffDocument(await readPrivateFile(file));
+    if (document.operators.some(operator => operator.id.toLowerCase() === operatorId.toLowerCase())) throw new Error('Staff account already exists');
+    const reviewer: PlatformOperator = { id: operatorId, displayName: displayName.trim(), token: randomBytes(32).toString('base64url'), role: 'admin', applications, pricingPermissions: ['read'], readOnlyReviewer: true };
+    document.operators = parsePlatformOperators(serialize([...document.operators, reviewer]));
+    const event = queueStaffAudit(document, { actorId: 'server-admin', action: 'staff.reviewer_created', targetId: reviewer.id, reason: changeReason, details: { displayName: reviewer.displayName, applications: reviewer.applications, pricingPermissions: reviewer.pricingPermissions } });
+    await createPrivate(output, JSON.stringify({ operatorId, token: reviewer.token, eventId: event.id }, null, 2) + '\n');
+    await syncDirectory(output);
+    await atomicReplace(file, serializeStaffDocument(document));
+    return { operatorId, eventId: event.id, credentialFile: output };
+  });
 }

@@ -23,7 +23,7 @@ Existing [main validation41842809609](https://github.com/ShenghangWang/entroqi-c
 | Policy/feature | Owning implementation | Current standalone distinction |
 | --- | --- | --- |
 | Owner/Admin/Agent hierarchy and creation rules | `src/back-office/account-creation-policy.ts`, original `back-office/src/policies/` | Preserved rules/forms. Staff-assisted creation and editable policy persistence still need company-identity/audit adapters; no second customer-password store |
-| Staff sessions/scopes and optional agents | `operator-source.ts`, `operators.ts`, `routes.ts`, `data.ts` | Server enforced. Agents default off and approved subject/referral scopes remain required |
+| Staff sessions/scopes and optional agents | `operator-source.ts`, `operators.ts`, `routes.ts`, `data.ts`, `staff-totp.ts` | Server enforced. The HTTPS candidate requires TOTP and per-app access. Agents default off and approved subject/referral scopes remain required |
 | Independent owners and important-action history | `staff-administration.ts`, `administration-routes.ts`, `audit-trail.ts` | Implemented reauthentication, protected authority/outbox and attributed before/after price/bundle history |
 | Owner credential/email recovery | `owner-recovery*.ts`, protected CLI and mail port | Implemented preparation; actual enrollment/sender/recovery operations require qualification |
 | Calculator, four subscription periods and trials | `pricing/`, original pricing page | Implemented draft/review/publish/withdrawal and app/customer/calendar contracts; business terms remain operator-reviewed; no new permanent sales |

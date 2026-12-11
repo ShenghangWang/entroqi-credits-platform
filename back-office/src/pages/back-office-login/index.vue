@@ -13,36 +13,66 @@ const authStore = useAuthStore()
 
 const isSubmitting = ref(false)
 const errorText = ref('')
+const statusText = ref('')
 const showRecovery = ref(route.path === '/back-office/recovery')
 watch(()=>route.path,path=>{showRecovery.value=path==='/back-office/recovery'})
 const companyRecoveryUrl = ref<string | null>(null)
 const ownerMailReady = ref(false)
-onMounted(async () => {
+const staffTotpRequired = ref(false)
+const enrollmentAllowed = ref(false)
+const enrollmentMode = ref(false)
+const settingsReady = ref(false)
+const settingsFailed = ref(false)
+async function loadSettings() {
+  settingsFailed.value = false
   try {
-    const result = await request.get<{data:{companyAccountRecoveryUrl:string|null;ownerEmailRecovery:{mailReady:boolean}}}>('/auth/recovery-options')
+    const result = await request.get<{data:{companyAccountRecoveryUrl:string|null;ownerEmailRecovery:{mailReady:boolean};staffTotpRequired?:boolean;staffTotpEnrollmentAllowed?:boolean}}>('/auth/recovery-options')
     companyRecoveryUrl.value = result.data.companyAccountRecoveryUrl
     ownerMailReady.value = result.data.ownerEmailRecovery.mailReady
-  } catch { /* Local recovery guidance is available even during a service outage. */ }
-})
+    staffTotpRequired.value = result.data.staffTotpRequired === true
+    enrollmentAllowed.value = staffTotpRequired.value && result.data.staffTotpEnrollmentAllowed === true
+    settingsReady.value = true
+  } catch { settingsFailed.value = true }
+}
+onMounted(loadSettings)
 const form = reactive({
   username: '',
   password: '',
+  code: '',
 })
 
 const submitText = computed(() => {
+  if (enrollmentMode.value) return isSubmitting.value ? '绑定中...' : '确认绑定'
   return isSubmitting.value ? '登录中...' : '登录积分后台'
 })
 
+function switchMode() {
+  enrollmentMode.value = !enrollmentMode.value
+  form.password = ''
+  form.code = ''
+  errorText.value = ''
+  statusText.value = ''
+}
+
 async function handleSubmit() {
+  if (!settingsReady.value || isSubmitting.value) return
   isSubmitting.value = true
   errorText.value = ''
+  statusText.value = ''
 
   try {
-    const user = await authStore.login({
+    const credentials = {
       username: form.username,
       password: form.password,
-      remember: false,
-    })
+      ...(staffTotpRequired.value ? { code: form.code } : {}),
+    }
+    if (enrollmentMode.value) {
+      await request.post('/auth/totp/enroll', credentials)
+      enrollmentMode.value = false
+      statusText.value = '绑定成功。请等待验证器生成下一组动态验证码，再登录积分后台。'
+      return
+    }
+    const user = await authStore.login(credentials, staffTotpRequired.value)
 
     if (user.role !== 'developer' && user.role !== 'admin' && user.role !== 'agent') {
       await authStore.logout(false)
@@ -58,6 +88,7 @@ async function handleSubmit() {
     errorText.value = error instanceof Error ? error.message : '登录失败，请检查账号和密码。'
   } finally {
     form.password = ''
+    form.code = ''
     isSubmitting.value = false
   }
 }
@@ -87,36 +118,51 @@ async function handleSubmit() {
 
     <section class="login-panel" aria-label="积分后台登录">
       <div class="login-card">
-        <h2>登录</h2>
-        <p>输入已配置的操作员账号和私有凭证；后台角色由服务端决定。</p>
+        <h2>{{ enrollmentMode ? '绑定验证器' : '登录' }}</h2>
+        <p v-if="enrollmentMode">打开授权运维私下交给你的二维码。在 Microsoft Authenticator 中选择「添加账户 → 其他账户 → 扫描二维码」。输入应用显示的动态验证码确认绑定。</p>
+        <p v-else-if="staffTotpRequired">输入操作员账号、私有凭证和 Microsoft Authenticator 的动态验证码。</p>
+        <p v-else-if="settingsReady">输入已配置的操作员账号和私有凭证；后台角色由服务端决定。</p>
+        <p v-if="statusText" role="status">{{ statusText }}</p>
+        <p v-if="settingsFailed" class="login-error" role="alert">无法读取后台登录设置。</p>
+        <button v-if="settingsFailed" type="button" class="recovery-link" @click="loadSettings">重试</button>
 
         <form class="login-form" @submit.prevent="handleSubmit">
           <label>
             <span>账号</span>
-            <input v-model="form.username" autocomplete="username" placeholder="company-owner" />
+            <input v-model="form.username" autocomplete="username" placeholder="company-owner" required />
           </label>
           <label>
             <span>操作员凭证</span>
-            <input v-model="form.password" type="password" autocomplete="current-password" />
+            <input v-model="form.password" type="password" autocomplete="current-password" required />
           </label>
-          <p v-if="errorText" class="login-error">{{ errorText }}</p>
-          <button type="submit" class="login-submit" :disabled="isSubmitting">
+          <label v-if="staffTotpRequired">
+            <span>动态验证码</span>
+            <input v-model.trim="form.code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required />
+          </label>
+          <p v-if="errorText" class="login-error" role="alert">{{ errorText }}</p>
+          <button type="submit" class="login-submit" :disabled="isSubmitting || !settingsReady">
             <Icon icon="mdi:login" />
             {{ submitText }}
           </button>
         </form>
 
+        <button v-if="enrollmentAllowed" type="button" class="recovery-link" :disabled="isSubmitting" @click="switchMode">
+          {{ enrollmentMode ? '返回登录' : '绑定验证器' }}
+        </button>
+
         <button type="button" class="recovery-link" :aria-expanded="showRecovery" @click="showRecovery = !showRecovery">
-          忘记公司所有者凭证？
+          {{ staffTotpRequired ? '丢失验证器或忘记凭证？' : '忘记公司所有者凭证？' }}
         </button>
         <section v-if="showRecovery" class="recovery-help" aria-label="公司所有者账号恢复">
-          <OwnerRecoveryPanel :mail-ready="ownerMailReady" />
+          <OwnerRecoveryPanel v-if="settingsReady && !staffTotpRequired" :mail-ready="ownerMailReady" />
           <h3>备用方式：授权运维恢复</h3>
-          <p>联系持有公司服务器或密钥库独立访问权限的授权运维。运维可在受保护的终端轮换公司所有者凭证，无需旧凭证。</p>
+          <p v-if="staffTotpRequired">通过事先约定的独立渠道向授权运维验证身份。运维在受保护的 SSH 终端撤销旧验证器和现有会话，然后安排重新绑定。</p>
+          <p v-else>联系持有公司服务器或密钥库独立访问权限的授权运维。运维可在受保护的终端轮换公司所有者凭证，无需旧凭证。</p>
           <ol>
             <li>通过事先约定的独立渠道确认账号持有人。</li>
-            <li>记录恢复原因并轮换凭证，旧凭证和已有后台会话随即失效。</li>
-            <li>将新凭证保存在密码管理器中，并核查恢复审计记录。</li>
+            <li v-if="staffTotpRequired">通过私有后台重新绑定验证器，使用新的动态验证码登录。</li>
+            <li v-else>记录恢复原因并轮换凭证，旧凭证和已有后台会话随即失效。</li>
+            <li>核查恢复审计记录。私有凭证应保存在密码管理器中。</li>
           </ol>
           <p>不要在聊天或邮件中发送旧凭证、新凭证或服务器密钥。普通公司账号的邮件找回不会授予公司所有者权限。</p>
           <a v-if="companyRecoveryUrl" :href="companyRecoveryUrl" target="_blank" rel="noopener noreferrer">找回普通公司账号密码</a>
