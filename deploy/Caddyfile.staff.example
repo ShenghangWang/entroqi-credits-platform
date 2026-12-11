@@ -26,6 +26,7 @@
 	@signIn path / /back-office /back-office/login /back-office/recovery /back-office/pricing /back-office/owners /console/assets/* /api/v1/auth/recovery-options /api/v1/auth/totp/login
 	handle @signIn {
 		reverse_proxy {$CREDITS_STAFF_UPSTREAM:127.0.0.1:3100} {
+			header_up X-Entroqi-Staff-Client-IP {remote_host}
 			header_up -Cookie
 			header_up -Authorization
 		}

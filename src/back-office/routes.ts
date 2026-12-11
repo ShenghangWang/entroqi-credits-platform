@@ -1,5 +1,6 @@
 import {backOfficeFeatures} from './capabilities.js';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
+import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import {loadConsoleAssets,type ConsoleAssets} from './console-assets.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
@@ -15,6 +16,27 @@ import { enrolledStaffFactor, isStaffOrigin, type StaffTotp } from './staff-totp
 
 const hash = (text: string) => createHash('sha256').update(text).digest();
 type LoginRequest = FastifyRequest<{ Body: { username?: string; password?: string; code?: string } }>;
+const reviewerReads = new Set([
+  '/api/v1/auth/me',
+  '/api/v1/credits/admin/overview',
+  '/api/v1/platform/dashboard',
+  '/api/v1/platform/transactions',
+  '/api/v1/platform/pricing/products',
+  '/api/v1/platform/pricing/products/:productCode',
+  '/api/v1/platform/pricing/contracts',
+]);
+
+function reviewerCanUse(request: FastifyRequest) {
+  const url = request.routeOptions.url ?? '';
+  return request.method === 'GET' && reviewerReads.has(url) || request.method === 'POST' &&
+    (url === '/api/v1/auth/logout' || url === '/api/v1/platform/pricing/calculate');
+}
+
+function staffLoginIp(request: LoginRequest) {
+  const forwarded = request.headers['x-entroqi-staff-client-ip'];
+  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.ip) && typeof forwarded === 'string' && isIP(forwarded)
+    ? forwarded : request.ip;
+}
 
 export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp) {
   const data = new BackOfficeData(db);
@@ -51,7 +73,11 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   const sameOrigin = (request: FastifyRequest) => typeof request.headers.origin === 'string' && trustedOrigins.has(request.headers.origin);
   const guard = async (request: FastifyRequest, reply: FastifyReply) => {
     reply.headers(common);
-    try { if (!await authenticate(request)) return reply.code(401).send({ code: 'LOGIN_REQUIRED', message: '请先登录积分后台。' }); }
+    try {
+      const operator = await authenticate(request);
+      if (!operator) return reply.code(401).send({ code: 'LOGIN_REQUIRED', message: '请先登录积分后台。' });
+      if (operator.readOnlyReviewer && !reviewerCanUse(request)) return reply.code(403).send({ code: 'REVIEW_SCOPE_REQUIRED', message: '此操作不在只读审核范围内。' });
+    }
     catch { sessions.clear(); return reply.code(503).send({ code: 'STAFF_CREDENTIALS_UNAVAILABLE', message: '后台凭证暂不可用，请联系授权运维。' }); }
   };
   const scopedStaff = (request: FastifyRequest) => {
@@ -79,7 +105,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   const login = (enrollment = false) => async (request: LoginRequest, reply: FastifyReply) => {
     reply.headers(common);
     if (!sameOrigin(request) || enrollment && request.headers.origin !== totp?.enrollmentOrigin) return reply.code(403).send({ code: 'ORIGIN_REQUIRED', message: '请从授权的公司后台页面继续。' });
-    if (!throttle.take(request.ip)) return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
+    if (!throttle.take(totp && !enrollment ? staffLoginIp(request) : request.ip)) return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
     const { username, password, code } = request.body ?? {};
     const denied = () => reply.code(401).send({ message: totp ? '操作员账号、凭证或动态验证码无效。' : '操作员账号或凭证无效。' });
     if (typeof username !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(username) || typeof password !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(password)) return denied();
@@ -87,7 +113,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     try { operators = await source.read(); } catch { sessions.clear(); return reply.code(503).send({ code: 'STAFF_CREDENTIALS_UNAVAILABLE', message: '后台凭证暂不可用，请联系授权运维。' }); }
     const submittedHash = hash(password);
     const operator = operators.find(item => timingSafeEqual(hash(item.token), submittedHash) && item.id === username);
-    if (!operator || roleOf(operator) === 'agent' && !agentsEnabled) return denied();
+    if (!operator || roleOf(operator) === 'agent' && !agentsEnabled || operator.readOnlyReviewer && !totp) return denied();
     for (const [key, session] of sessions) if (session.expiresAt <= Date.now()) sessions.delete(key);
     if (!enrollment && sessions.size >= 100) return reply.code(429).send({ message: '后台会话已达上限，请稍后重试。' });
     let factor: string | undefined;

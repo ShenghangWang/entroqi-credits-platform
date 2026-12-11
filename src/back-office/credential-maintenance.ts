@@ -116,7 +116,7 @@ export async function provisionStaffReviewer(file: string, operatorId: string, d
   return withLock(file, async () => {
     const document = parseStaffDocument(await readPrivateFile(file));
     if (document.operators.some(operator => operator.id.toLowerCase() === operatorId.toLowerCase())) throw new Error('Staff account already exists');
-    const reviewer: PlatformOperator = { id: operatorId, displayName: displayName.trim(), token: randomBytes(32).toString('base64url'), role: 'admin', applications, pricingPermissions: ['read'] };
+    const reviewer: PlatformOperator = { id: operatorId, displayName: displayName.trim(), token: randomBytes(32).toString('base64url'), role: 'admin', applications, pricingPermissions: ['read'], readOnlyReviewer: true };
     document.operators = parsePlatformOperators(serialize([...document.operators, reviewer]));
     const event = queueStaffAudit(document, { actorId: 'server-admin', action: 'staff.reviewer_created', targetId: reviewer.id, reason: changeReason, details: { displayName: reviewer.displayName, applications: reviewer.applications, pricingPermissions: reviewer.pricingPermissions } });
     await createPrivate(output, JSON.stringify({ operatorId, token: reviewer.token, eventId: event.id }, null, 2) + '\n');

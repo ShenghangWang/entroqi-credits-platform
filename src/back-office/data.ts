@@ -6,7 +6,9 @@ import { defaultBackOfficeRolePermissions } from './account-creation-policy.js';
 export const roleOf = (operator: PlatformOperator) => operator.role ?? 'developer';
 export function operatorUser(operator: PlatformOperator) {
   const role = roleOf(operator);
-  return { id: operator.id, username: operator.id, displayName: operator.displayName ?? (role === 'developer' ? '公司所有者' : role === 'admin' ? '公司管理员' : '代理商'), role, permissions: [...defaultBackOfficeRolePermissions[role],...(operator.pricingPermissions ?? []).map(permission=>'pricing:'+permission)], accountScope: 'personal' };
+  const permissions = operator.readOnlyReviewer ? ['staff:review', 'menu:home', 'menu:pricing', 'pricing:read'] :
+    [...defaultBackOfficeRolePermissions[role], ...(operator.pricingPermissions ?? []).map(permission => 'pricing:' + permission)];
+  return { id: operator.id, username: operator.id, displayName: operator.displayName ?? (role === 'developer' ? '公司所有者' : role === 'admin' ? '公司管理员' : '代理商'), role, permissions, accountScope: 'personal' };
 }
 // Adapter to the owner's existing full console DTOs. Financial calculations and
 // ledger/agent implementations remain the existing Credits core.
@@ -27,9 +29,10 @@ export class BackOfficeData {
   }
   async customers(operator: PlatformOperator) {
     const scope = this.scope(operator);
+    const balances = operator.readOnlyReviewer ? '' : 'w.total_balance creditsTotalBalance,w.available_balance creditsAvailableBalance,w.currency creditsCurrency,';
     return (await this.db.query(`select concat(m.application,':',e.user_id) id,m.application applicationCode,cast(e.user_id as char) userId,
       coalesce(u.username,concat('customer-',e.user_id)) username,coalesce(u.username,concat('客户 #',e.user_id)) displayName,
-      case when ap.status='approved' then 'agent' else 'user' end role,e.user_id creditsUserId,w.total_balance creditsTotalBalance,w.available_balance creditsAvailableBalance,w.currency creditsCurrency,
+      case when ap.status='approved' then 'agent' else 'user' end role,e.user_id creditsUserId,${balances}
       'personal' accountScope,m.status,u.created_at createdAt,
       coalesce((select sum(abs(ct.points)) from credit_transactions ct join applications ca on ca.id=ct.application_id where ct.user_id=e.user_id and ca.code=m.application and ct.txn_type='recharge'),0) totalTopUpCredits,
       coalesce((select sum(abs(ct.points)) from credit_transactions ct join applications ca on ca.id=ct.application_id where ct.user_id=e.user_id and ca.code=m.application and ct.txn_type='settle'),0) totalConsumedCredits,
@@ -44,7 +47,7 @@ export class BackOfficeData {
     const scope = this.scope(operator);
     const [applications, customers, accounts, functions] = await Promise.all([
       this.applications(operator), this.customers(operator),
-      this.db.query(`select distinct w.id,w.user_id userId,w.account_scope accountScope,w.total_balance totalBalance,w.locked_balance lockedBalance,w.available_balance availableBalance,w.currency,w.status from customer_external_identities e join credit_accounts w on w.id=e.account_id where ${scope.sql} order by w.id limit 1000`, scope.values),
+      operator.readOnlyReviewer ? { rows: [] } : this.db.query(`select distinct w.id,w.user_id userId,w.account_scope accountScope,w.total_balance totalBalance,w.locked_balance lockedBalance,w.available_balance availableBalance,w.currency,w.status from customer_external_identities e join credit_accounts w on w.id=e.account_id where ${scope.sql} order by w.id limit 1000`, scope.values),
       this.db.query(`select f.id,a.code applicationCode,a.name applicationName,f.code,f.name,f.charge_mode chargeMode,f.default_points defaultPoints,f.status from application_functions f join applications a on a.id=f.application_id where a.code in (${operator.applications.map((_, i) => '$' + (i + 1)).join(',')}) order by a.code,f.code`, operator.applications),
     ]);
     const ledger = await this.ledger(operator, 1, 50);
@@ -56,8 +59,9 @@ export class BackOfficeData {
     let sql = scope.sql + ` and a.code in (${operator.applications.map((_, i) => '$' + (i + 2)).join(',')})`;
     if (application) { filters.push(application); sql += ` and a.code=$${filters.length}`; }
     const from = `from credit_transactions t join applications a on a.id=t.application_id join customer_external_identities e on e.user_id=t.user_id join users u on u.id=e.user_id where ${sql}`;
+    const balances = operator.readOnlyReviewer ? '' : 't.balance_before balanceBefore,t.balance_after balanceAfter,';
     const [rows, total, consumers, functions] = await Promise.all([
-      this.db.query(`select cast(t.id as char) id,cast(t.user_id as char) customerUserId,t.user_id userId,t.account_id accountId,t.application_id applicationId,t.function_id functionId,t.billing_task_id billingTaskId,t.payment_order_id paymentOrderId,coalesce(u.username,concat('客户 #',u.id)) customerDisplayName,a.code applicationCode,t.txn_type txnType,t.points,t.balance_before balanceBefore,t.balance_after balanceAfter,t.created_at createdAt,t.biz_type bizType,t.biz_id bizId,t.remark,a.name applicationName ${from} order by t.id desc limit ${pageSize} offset ${(page - 1) * pageSize}`, filters),
+      this.db.query(`select cast(t.id as char) id,cast(t.user_id as char) customerUserId,t.user_id userId,t.account_id accountId,t.application_id applicationId,t.function_id functionId,t.billing_task_id billingTaskId,t.payment_order_id paymentOrderId,coalesce(u.username,concat('客户 #',u.id)) customerDisplayName,a.code applicationCode,t.txn_type txnType,t.points,${balances}t.created_at createdAt,t.biz_type bizType,t.biz_id bizId,t.remark,a.name applicationName ${from} order by t.id desc limit ${pageSize} offset ${(page - 1) * pageSize}`, filters),
       this.db.query<{ total: number }>(`select count(*) total ${from}`, filters),
       this.db.query(`select cast(t.user_id as char) customerUserId,u.username customerUsername,coalesce(u.username,concat('客户 #',u.id)) customerDisplayName,sum(abs(t.points)) consumedCredits,count(*) transactionCount,max(t.created_at) lastConsumedAt ${from} and t.txn_type='settle' group by t.user_id,u.username,u.id order by consumedCredits desc,t.user_id limit 10`, filters),
       this.db.query(`select coalesce(f.code,t.biz_type,'unclassified') functionCode,coalesce(f.name,t.biz_type,'未分类') functionName,count(*) usageCount,sum(abs(t.points)) consumedCredits ${from.replace('where ', 'left join application_functions f on f.id=t.function_id where ')} and t.txn_type='settle' group by f.code,f.name,t.biz_type order by consumedCredits desc,functionCode limit 100`, filters),

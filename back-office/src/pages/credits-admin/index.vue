@@ -438,6 +438,8 @@ watch(
 async function refreshOverview() {
   isLoading.value = true
   try {
+    const operationsAllowed = !authStore.isReadOnlyReviewer
+    const managesCustomers = operationsAllowed && (authStore.role === 'developer' || authStore.role === 'admin')
     const [
       creditsResult,
       operationsResult,
@@ -450,19 +452,19 @@ async function refreshOverview() {
     ] =
       await Promise.allSettled([
         getCreditsAdminOverview(),
-        getAgentOperationsOverview(),
+        operationsAllowed ? getAgentOperationsOverview() : undefined,
         getPlatformDashboard(),
-        authStore.role === 'developer' || authStore.role === 'admin'
+        managesCustomers
           ? getPlatformAgents()
           : Promise.resolve({ items: [] }),
-        authStore.role === 'developer' || authStore.role === 'admin'
+        managesCustomers
           ? getPlatformAdminPolicyOverrides()
           : Promise.resolve({ items: [] }),
-        authStore.role === 'developer' || authStore.role === 'admin' || authStore.role === 'agent'
+        operationsAllowed
           ? getPlatformAgentPolicyOverrides()
           : Promise.resolve({ items: [] }),
-        getCommissionPolicy(),
-        authStore.role === 'developer' || authStore.role === 'admin'
+        operationsAllowed ? getCommissionPolicy() : undefined,
+        managesCustomers
           ? getPlatformSettlementApplications()
           : Promise.resolve({ items: [] }),
       ])
@@ -470,7 +472,7 @@ async function refreshOverview() {
     if (creditsResult.status === 'fulfilled') {
       overview.value = creditsResult.value
     }
-    if (operationsResult.status === 'fulfilled') {
+    if (operationsResult.status === 'fulfilled' && operationsResult.value) {
       agentOverview.value = operationsResult.value
     }
     if (dashboardResult.status === 'fulfilled') {
@@ -485,7 +487,7 @@ async function refreshOverview() {
     if (agentPolicyResult.status === 'fulfilled') {
       agentPolicyOverrides.value = agentPolicyResult.value.items
     }
-    if (commissionPolicyResult.status === 'fulfilled') {
+    if (commissionPolicyResult.status === 'fulfilled' && commissionPolicyResult.value) {
       commissionPolicy.value = commissionPolicyResult.value
     }
     if (settlementApplicationsResult.status === 'fulfilled') {
@@ -567,6 +569,7 @@ const activeDeveloperConsolePage = computed<DeveloperConsolePage>(() => {
 
 const activeAdminConsolePage = computed<AdminConsolePage>(() => {
   const value = props.activeConsolePage
+  if (authStore.isReadOnlyReviewer && (value === 'admin-agents' || value === 'admin-settlements')) return 'admin-dashboard'
   if (
     value === 'admin-dashboard' ||
     value === 'admin-agents' ||
@@ -4865,6 +4868,9 @@ const agentManagementColumns: DataTableColumns<PlatformAgentProfile> = [
 const developerCustomerColumns = computed<DataTableColumns<CreditsCustomerProfile>>(() =>
   withDeveloperCustomerColumns(customerColumns),
 )
+const adminCustomerColumns = computed(() => authStore.isReadOnlyReviewer
+  ? customerColumns.filter(column => 'key' in column && ['applicationCode', 'displayName', 'status'].includes(String(column.key)))
+  : customerColumns)
 
 const agentCustomerColumns: DataTableColumns<AgentOperationsCustomer> = [
   {
@@ -5564,7 +5570,7 @@ const settlementApplicationColumns: DataTableColumns<PlatformSettlementApplicati
         </section>
 
         <section
-          v-if="activeRole === 'admin' && activeAdminConsolePage === 'admin-dashboard'"
+          v-if="!authStore.isReadOnlyReviewer && activeRole === 'admin' && activeAdminConsolePage === 'admin-dashboard'"
           id="admin-account-creation"
           class="admin-section"
         >
@@ -5857,7 +5863,7 @@ const settlementApplicationColumns: DataTableColumns<PlatformSettlementApplicati
             <div class="admin-collapse-head">
               <span>
                 <strong>客户表</strong>
-                <small>{{ searchedRegularUserProfiles.length }} 条记录；公司管理员可读取全部客户余额/流水。</small>
+                <small>{{ searchedRegularUserProfiles.length }} 条记录。{{ authStore.isReadOnlyReviewer ? '仅查看授权应用的客户。' : '公司管理员可读取全部客户余额和流水。' }}</small>
               </span>
             </div>
             <div class="admin-collapse-body">
@@ -5888,7 +5894,7 @@ const settlementApplicationColumns: DataTableColumns<PlatformSettlementApplicati
                 </NInput>
               </div>
               <NDataTable
-                :columns="customerColumns"
+                :columns="adminCustomerColumns"
                 :data="searchedRegularUserProfiles"
                 :bordered="false"
                 :single-line="false"
@@ -5901,7 +5907,7 @@ const settlementApplicationColumns: DataTableColumns<PlatformSettlementApplicati
             <div class="admin-collapse-head">
               <span>
                 <strong>流水表</strong>
-                <small>{{ globalLedgerTransactionTotal }} 条记录；公司管理员查看全平台积分流水。</small>
+                <small>{{ globalLedgerTransactionTotal }} 条记录。{{ authStore.isReadOnlyReviewer ? '仅查看授权应用的积分流水。' : '公司管理员查看全平台积分流水。' }}</small>
               </span>
             </div>
             <div class="admin-collapse-body">

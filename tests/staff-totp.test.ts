@@ -132,6 +132,22 @@ it('rate limits failed codes per account and denies customers and wrong staff cr
   expect((await submit(restarted, owner, code(initialTime + 11 * step))).statusCode).toBe(200);
 });
 
+it('limits each HTTPS client at the loopback edge and ignores remote claims to be another client', async () => {
+  const { file } = await fixture();
+  const app = await start(file);
+  const attempt = (remoteAddress: string, clientIp: string) => app.inject({
+    method: 'POST', url: '/api/v1/auth/totp/login', remoteAddress,
+    headers: { origin: https, 'x-entroqi-staff-client-ip': clientIp }, payload: {},
+  });
+  for (let index = 0; index < 20; index++) {
+    expect((await attempt('127.0.0.1', '192.0.2.10')).statusCode).toBe(401);
+    expect((await attempt('198.51.100.10', `203.0.113.${index + 1}`)).statusCode).toBe(401);
+  }
+  expect((await attempt('127.0.0.1', '192.0.2.10')).statusCode).toBe(429);
+  expect((await attempt('127.0.0.1', '192.0.2.11')).statusCode).toBe(401);
+  expect((await attempt('198.51.100.10', '203.0.113.30')).statusCode).toBe(429);
+});
+
 it('rejects an expired enrollment and fails closed on an unsafe encryption key file', async () => {
   const { directory, file, key, keyFile, owner, clock } = await fixture();
   await stageStaffTotp(file, key, owner.id, join(directory, 'owner.png'), 'Disposable pending enrollment');
@@ -151,7 +167,7 @@ it('recovers a lost phone through the private authority and retains the separate
   await provisionStaffReviewer(file, 'fixture-other-reviewer', 'Other Disposable Reviewer', ['atlas-ai'], join(directory, 'other.json'), 'Approved separate disposable grant');
   const before = parseStaffDocument(await readFile(file, 'utf8'));
   const reviewer = before.operators.find(row => row.id === 'fixture-reviewer')!;
-  expect(reviewer).toMatchObject({ role: 'admin', applications: ['simulation'], pricingPermissions: ['read'] });
+  expect(reviewer).toMatchObject({ role: 'admin', applications: ['simulation'], pricingPermissions: ['read'], readOnlyReviewer: true });
   await stageStaffTotp(file, key, owner.id, join(directory, 'owner.png'), 'Disposable owner enrollment');
   await stageStaffTotp(file, key, reviewer.id, join(directory, 'reviewer.png'), 'Disposable reviewer enrollment');
   const [ownerOldCode, reviewerCode] = await Promise.all([codeGenerator(file, key, owner.id), codeGenerator(file, key, reviewer.id)]);
@@ -163,10 +179,13 @@ it('recovers a lost phone through the private authority and retains the separate
   expect([ownerLogin.statusCode, reviewerLogin.statusCode]).toEqual([200, 200]);
   const ownerCookie = String(ownerLogin.headers['set-cookie']).split(';')[0]!;
   const reviewerCookie = String(reviewerLogin.headers['set-cookie']).split(';')[0]!;
+  expect(reviewerLogin.json<{ data: { userInfo: { permissions: string[] } } }>().data.userInfo.permissions).toEqual(['staff:review', 'menu:home', 'menu:pricing', 'pricing:read']);
   const atlasProduct = companyApplications.find(item => item.application === 'atlas-ai')!.priceProductCode;
   expect((await app.inject({ url: `/api/v1/platform/pricing/products/${encodeURIComponent(atlasProduct)}`, headers: { cookie: reviewerCookie } })).statusCode).toBe(403);
-  const staffList = await app.inject({ url: '/api/v1/platform/admin-policy-overrides', headers: { cookie: reviewerCookie } });
-  expect(staffList.json<{ data: { items: { userId: string }[] } }>().data.items.map(item => item.userId)).toEqual([reviewer.id]);
+  for (const path of ['admin-policy-overrides', 'agents', 'owner-administration', 'settlement-applications', 'pricing/bundles']) {
+    expect((await app.inject({ url: `/api/v1/platform/${path}`, headers: { cookie: reviewerCookie } })).statusCode).toBe(403);
+  }
+  expect((await app.inject({ method: 'POST', url: '/api/v1/platform/users', headers: { cookie: reviewerCookie, origin: https }, payload: {} })).statusCode).toBe(403);
 
   await expect(stageStaffTotp(file, key, owner.id, join(directory, 'wrong.png'), 'Reject accidental reset')).rejects.toThrow(/distinct reset/);
   await stageStaffTotp(file, key, owner.id, join(directory, 'replacement.png'), 'Verified disposable lost phone', true);

@@ -44,11 +44,12 @@ export function operatorFingerprint(operator: PlatformOperator): string {
   const identity:unknown[]=[operator.id,operator.token,operator.role ?? 'developer',[...operator.applications].sort(),operator.subject ?? null];
   if(operator.pricingPermissions)identity.push([...operator.pricingPermissions].sort());
   if(operator.displayName!==undefined)identity.push(['displayName',operator.displayName]);
+  if(operator.readOnlyReviewer)identity.push('readOnlyReviewer');
   return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
 
-// Bounded per-process admission before credential comparison. Socket peer IP,
-// never a caller-supplied forwarded header. Production also limits at ingress.
+// Bounded per-client admission before credential comparison. The staff login
+// selects either the trusted edge's client IP or the immediate peer address.
 export class StaffLoginThrottle {
   private buckets = new Map<string, { expires: number; count: number }>();
   take(ip: string, now = Date.now()): boolean {

@@ -21,6 +21,7 @@ const roleThemeClass = computed(() => {
 })
 
 const roleLabel = computed(() => {
+  if (authStore.isReadOnlyReviewer) return '只读审核后台'
   if (authStore.role === 'developer') return '公司所有者后台'
   if (authStore.role === 'admin') return '公司管理员后台'
   if (authStore.role === 'agent') return '代理商后台'
@@ -28,6 +29,7 @@ const roleLabel = computed(() => {
 })
 
 const roleScope = computed(() => {
+  if (authStore.isReadOnlyReviewer) return '授权应用 / 只读'
   if (authStore.role === 'developer') return '全平台 / 全应用 / 全客户'
   if (authStore.role === 'admin') return '销售部 / 全平台只读 / 代理商运营'
   if (authStore.role === 'agent') return '本人名下客户 / 返佣结算'
@@ -52,10 +54,10 @@ const navItems = computed(() => {
   if (authStore.role === 'admin') {
     return [
       { label: '系统总览', anchor: 'admin-dashboard', icon: 'mdi:view-dashboard-outline' },
-      { label: '代理商表', anchor: 'admin-agents', icon: 'mdi:handshake-outline' },
+      ...(!authStore.isReadOnlyReviewer ? [{ label: '代理商表', anchor: 'admin-agents', icon: 'mdi:handshake-outline' }] : []),
       { label: '客户表', anchor: 'admin-users', icon: 'mdi:account-group-outline' },
       { label: '流水表', anchor: 'admin-transactions', icon: 'mdi:chart-line' },
-      { label: '结算审批', anchor: 'admin-settlements', icon: 'mdi:cash-check' },
+      ...(!authStore.isReadOnlyReviewer ? [{ label: '结算审批', anchor: 'admin-settlements', icon: 'mdi:cash-check' }] : []),
       ...(authStore.permissions.includes('pricing:read') ? [{label:'定价与收费方案',anchor:'pricing',icon:'mdi:calculator'}] : []),
     ]
   }

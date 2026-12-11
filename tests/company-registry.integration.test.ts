@@ -8,7 +8,7 @@ import { buildPrivateApp, type ServiceCredential } from '../src/private-api.js';
 import { CompanyRegistry, companyApplications, COMPANY_ISSUER } from '../src/company/registry.js';
 import { SubscriptionCatalog } from '../src/pricing/subscription-catalog.js';
 import { scenario } from './pricing-fixtures.js';
-import type { BackOfficeData } from '../src/back-office/data.js';
+import { BackOfficeData } from '../src/back-office/data.js';
 
 const require = createRequire(import.meta.url);
 const { registerCompanyApplications } = require('../scripts/register-company-apps.cjs') as { registerCompanyApplications: (connection: Connection) => Promise<unknown> };
@@ -133,5 +133,18 @@ it('feeds the original full console real scoped totals, chart events, customer s
     expect(Number(ledgerData.transactionInsights.functionUsageDistribution[0]!.usageCount)).toBe(1);
     expect((await app.inject({ url: '/api/v1/platform/transactions?applicationCode=simulation', headers: aiHeaders })).statusCode).toBe(400);
     expect((await app.inject({ method: 'POST', url: '/api/v1/platform/users', headers: { ...allHeaders, origin: 'http://127.0.0.1:3100' }, payload: {} })).statusCode).toBe(409);
+
+    const reviewer = { ...aiOnly, role: 'admin' as const, readOnlyReviewer: true as const };
+    const reporting = new BackOfficeData(db);
+    const review = await reporting.overview(reviewer);
+    expect(review.applications.map(row => row.code)).toEqual(['atlas-ai']);
+    expect(review.creditAccounts).toEqual([]);
+    expect(review.customerProfiles.find(row => row.userId === customer.customerId)).not.toHaveProperty('creditsAvailableBalance');
+    expect(review.recentTransactions).toHaveLength(3);
+    for (const transaction of review.recentTransactions) {
+      expect(transaction).toHaveProperty('applicationCode', 'atlas-ai');
+      expect(transaction).not.toHaveProperty('balanceBefore');
+      expect(transaction).not.toHaveProperty('balanceAfter');
+    }
   } finally { await app.close(); }
 });
