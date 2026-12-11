@@ -9,6 +9,7 @@ import { registerBackOfficeRoutes } from '../back-office/routes.js';
 
 import { parsePlatformOperators, type PlatformOperator } from '../back-office/operators.js';
 import { createOperatorSource } from '../back-office/operator-source.js';
+import { configuredStaffTotp } from '../back-office/staff-totp.js';
 export { parsePlatformOperators, type PlatformOperator } from '../back-office/operators.js';
 const digest = (text: string) => createHash('sha256').update(text).digest();
 function bearer<T extends { token: string }>(request: FastifyRequest, entries: T[]) {
@@ -19,6 +20,7 @@ function bearer<T extends { token: string }>(request: FastifyRequest, entries: T
 export async function registerCompanyRoutes(app: FastifyInstance, db: Database, credentials: ServiceCredential[], supplied: PlatformOperator[], operatorFile?: string, reservedTokens: string[] = []) {
   const source = createOperatorSource(parsePlatformOperators(JSON.stringify(supplied)), operatorFile, [...credentials.map(item => item.token), ...reservedTokens]);
   const operators = await source.read();
+  const totp = await configuredStaffTotp(source);
   const registry = new CompanyRegistry(db), catalog = new SubscriptionCatalog(db);
   const execute = async (operation: () => unknown, reply: import('fastify').FastifyReply) => {
     reply.header('Cache-Control', 'no-store');
@@ -35,7 +37,8 @@ export async function registerCompanyRoutes(app: FastifyInstance, db: Database, 
     if (Object.keys(request.query as object).length) return reply.code(400).send({ error: 'bad_request' });
   } }, (request, reply) => execute(() => registry.application(bearer(request, credentials)!.application), reply));
   if (!operators.length) return;
-  await registerBackOfficeRoutes(app, db, source);
+  await registerBackOfficeRoutes(app, db, source, totp);
+  if (totp) return;
   const verified = new WeakMap<FastifyRequest, PlatformOperator>();
   app.get<{ Querystring: { section?: string; cursor?: string } }>('/v1/platform/data', { onRequest: async (request, reply) => {
     let current: PlatformOperator[];

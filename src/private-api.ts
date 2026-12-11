@@ -53,6 +53,7 @@ export function parseCredentials(raw: string): ServiceCredential[] {
 }
 const digest = (value: string) => createHash("sha256").update(value).digest();
 export async function buildPrivateApp(db: Database, supplied: ServiceCredential[], pricingOperators: PricingOperator[] = [], platformOperators: PlatformOperator[] = [], platformOperatorFile?: string, checkout?: AlipayOrders) {
+  if (process.env.CREDITS_STAFF_TOTP_KEY_FILE && pricingOperators.length) throw new Error('Disable legacy pricing bearer credentials when requiring staff TOTP');
   const credentials = parseCredentials(JSON.stringify(supplied)).map(c => ({ ...c, hash: digest(c.token) }));
   if (credentials.some(c => c.identityMode === 'company')) await registerIdentityNamespaces(db, credentials);
   const app = Fastify({ logger: false, bodyLimit: 4096, requestTimeout: 10_000, ajv: { customOptions: { removeAdditional: false } } });
