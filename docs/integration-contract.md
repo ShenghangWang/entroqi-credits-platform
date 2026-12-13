@@ -14,6 +14,12 @@ The product backend must obtain the subject from central verified-session resolu
 
 Current contract: 25 October 2026. This replaces the old car-sales route walkthrough as live integration guidance. The original remains in Git history and the preserved baseline; its extracted route builders are not mounted by the standalone server.
 
+## Single approved website purchase
+
+A restricted production checkout accepts one named company subject, one preassigned quote UUID, one reviewed price revision and one terms revision for a first Simulation subscription. The total is exactly 4,900 CNY fen for one calendar month with manual renewal and no trial. A private operator supplies those identifiers before the buyer accepts the offer. No browser field selects the reserved quote. The original quote action and order retry keys remain authoritative.
+
+Lock a single reservation in the dedicated database in the same transaction as quote creation. Bind it to merchant, buyer, offer, terms and original request. Reject another acceptance, renewal, other product, bundle, expired quote or changed configuration, including after restarts or a refund. Recheck the accepted snapshot before signing the one durable order. Closing admission stops quote and cashier requests while retaining signed notification, query, inspection and authorized refund handling. Sandbox quotes and read-only entitlement checks keep their existing behavior. [Operator procedure](first-web-release-readiness.md#restricted-website-payment)
+
 ## Currently mounted API
 
 The original identity surface is `GET /health`, `GET /health/db` and authenticated `POST /v1/customer`. Later reviewed extensions add scoped offers/commercial APIs and the bundle surface below; legacy payment/grant builders remain unmounted. Keep them private; the product backend calls through its service credential. A public browser uses its product's authenticated account boundary, never this bearer token or a caller-selected financial ID.

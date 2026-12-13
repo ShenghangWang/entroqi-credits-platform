@@ -55,7 +55,7 @@ export class CommercialService {
   });
  }
  /** Internal aggregate coordinator only; not a browser or provider entry point. */
- async quoteInTransaction(client:DatabaseClient,who:CommercialPrincipal,requestedVersion:string,expectedPriceVersion:string,key:string,bundle?:{id:string}){
+ async quoteInTransaction(client:DatabaseClient,who:CommercialPrincipal,requestedVersion:string,expectedPriceVersion:string,key:string,bundle?:{id:string},reservedQuoteId?:string){
   version(requestedVersion);principal(who);
    if(!bundle)await active(client,who);else {
     const customer=await client.query(`select e.user_id from customer_external_identities e join users u on u.id=e.user_id where e.issuer=$1 and e.subject=$2 and u.status='active' for update`,[who.issuer,who.subject]);
@@ -73,7 +73,7 @@ export class CommercialService {
    const periodStart=Math.max(this.now(),Number(paid?.period_end??0),old?.periodEnd??0);
    const calendarAnchorDay=paid&&periodStart===Number(paid.period_end)?Number(paid.calendar_anchor_day):old&&periodStart===old.periodEnd?new Date(old.periodStart!).getUTCDate():new Date(periodStart).getUTCDate();
    const periodEnd=calendarPeriodEnd(periodStart,offer.terms.intervalMonths,calendarAnchorDay);
-   const snapshot:QuoteSnapshot={quoteId:randomUUID(),...(bundle?{bundleQuoteId:bundle.id}:{}),...who,productCode:offer.base,planCode:offer.productCode,priceVersionId:offer.priceVersionId,amountMinor:offer.amountMinor,currency:'CNY',label:offer.label,terms:offer.terms,requestedVersion,createdAt:this.now(),expiresAt:Math.min(this.now()+900000,offer.validUntil),periodStart,periodEnd,calendarAnchorDay,checkoutAvailable:false};
+   const snapshot:QuoteSnapshot={quoteId:reservedQuoteId ?? randomUUID(),...(bundle?{bundleQuoteId:bundle.id}:{}),...who,productCode:offer.base,planCode:offer.productCode,priceVersionId:offer.priceVersionId,amountMinor:offer.amountMinor,currency:'CNY',label:offer.label,terms:offer.terms,requestedVersion,createdAt:this.now(),expiresAt:Math.min(this.now()+900000,offer.validUntil),periodStart,periodEnd,calendarAnchorDay,checkoutAvailable:false};
    await client.query('insert into commercial_quotes(id,application,issuer,subject,price_version_id,snapshot,expires_at) values($1,$2,$3,$4,$5,$6,$7)',[snapshot.quoteId,who.application,who.issuer,who.subject,offer.priceVersionId,snapshot,snapshot.expiresAt]);
    await client.query('update pricing_actions set response=$1 where actor_id=$2 and idempotency_key=$3',[snapshot,actor,key]);return snapshot;
  }

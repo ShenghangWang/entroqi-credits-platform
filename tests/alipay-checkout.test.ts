@@ -1,4 +1,10 @@
-import { generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Database } from '../src/db/pool.js';
+import { loadEnv } from '../src/config/env.js';
+import { configuredAlipay } from '../src/checkout/runtime.js';
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { createAlipayProvider, gateways, parseAlipayForm } from '../src/checkout/alipay.js';
 
@@ -34,4 +40,37 @@ it('uses the official SDK to sign a sandbox cashier and verify exact merchant no
   signed.set('total_amount', '0.01');
   expect(() => gateway.notification(parseAlipayForm(signed.toString()))).toThrow(/Invalid Alipay notification/);
   expect(() => parseAlipayForm('sign=a&sign=b')).toThrow(/Duplicate/);
+});
+
+it('requires an explicit production pin and separates it from sandbox configuration without contacting a provider', () => {
+  const directory = mkdtempSync(join(tmpdir(),'checkout-config-'));
+  try {
+    const createKey = () => generateKeyPairSync('rsa', {modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},
+      publicKeyEncoding:{type:'spki',format:'pem'}});
+    const privateKeyPath=join(directory,'app'), publicKeyPath=join(directory,'provider');
+    writeFileSync(privateKeyPath, createKey().privateKey, {mode:0o600});
+    writeFileSync(publicKeyPath, createKey().publicKey, {mode:0o600});
+    const file=join(directory,'settings.json');
+    const env=loadEnv();
+    const fixture={...env,nodeEnv:'production',host:'127.0.0.1',port:3100,mysql:{...env.mysql,database:'unconnected_fixture'}};
+    const flags={CREDITS_ALIPAY_PRODUCTION_CONFIG:file,CREDITS_ALIPAY_APPROVED_RESTRICTED_LIVE:'yes'};
+    const base={mode:'production',appId:'1234567890123456',sellerId:'2088000000000000',
+      notifyUrl:'https://example.test/alipay/notify/'+'a'.repeat(32),returnUrl:'https://example.test/',
+      privateKeyPath,publicKeyPath,checkoutTitle:'Fixture',callbackPort:3101,subjects:[randomUUID()],termsRevision:'reviewed'};
+    const approval={quoteId:randomUUID(),priceVersionId:randomUUID(),admission:'closed'};
+    const db={} as Database; // Startup only. No production database, request or cashier.
+    const load=(config:unknown)=>{
+      writeFileSync(file,JSON.stringify(config),{mode:0o600});
+      return configuredAlipay(db,fixture,flags);
+    };
+    expect(()=>load(base)).toThrow(/configuration/);
+    expect(()=>load({...base,approval:{...approval,admission:'any'}})).toThrow(/approval/);
+    expect(()=>load({...base,approval:{...approval,amountMinor:1}})).toThrow(/approval/);
+    expect(load({...base,approval})?.orders.restriction?.approval).toEqual(approval);
+    expect(()=>configuredAlipay(db,fixture,{CREDITS_ALIPAY_PRODUCTION_CONFIG:file})).toThrow(/not approved/);
+    expect(()=>configuredAlipay(db,fixture,{...flags,CREDITS_ALIPAY_SANDBOX_CONFIG:file})).toThrow(/not approved/);
+    const sandbox={...fixture,mysql:{...fixture.mysql,database:'credits_test'}};
+    expect(()=>configuredAlipay(db,sandbox,flags)).toThrow(/not approved/);
+    expect(()=>configuredAlipay(db,sandbox,{CREDITS_ALIPAY_SANDBOX_CONFIG:file})).toThrow(/configuration/);
+  } finally { rmSync(directory,{recursive:true,force:true}); }
 });

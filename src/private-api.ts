@@ -120,8 +120,8 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
     }
   });
   registerPricingRoutes(app, db, pricingOperators, credentials);
-  registerCommercialRoutes(app,db,credentials);
-  registerBundleRoutes(app,db,credentials);
+  registerCommercialRoutes(app,db,credentials,checkout?.restriction);
+  registerBundleRoutes(app,db,credentials,!!checkout?.restriction);
   if (checkout) registerAlipayOrderRoute(app, checkout, credentials);
   await registerCompanyRoutes(app, db, credentials, platformOperators, platformOperatorFile, pricingOperators.map(item => item.token));
   await app.ready();

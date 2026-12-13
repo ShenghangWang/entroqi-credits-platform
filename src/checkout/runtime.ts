@@ -6,6 +6,7 @@ import type { Database } from '../db/pool.js';
 import { DomainError } from '../domain/errors.js';
 import type { ServiceCredential } from '../private-api.js';
 import { createAlipayProvider, parseAlipayForm, type PaymentMode } from './alipay.js';
+import type { PurchaseApproval } from './restricted-purchase.js';
 import { AlipayOrders } from './orders.js';
 
 function privateText(path: string, maxBytes: number): string {
@@ -23,7 +24,7 @@ function privateText(path: string, maxBytes: number): string {
 type Config = {
   mode: PaymentMode; appId: string; sellerId: string; notifyUrl: string; returnUrl: string;
   privateKeyPath: string; publicKeyPath: string; checkoutTitle: string; callbackPort: number; subjects: string[];
-  termsRevision: string;
+  termsRevision: string; approval?: PurchaseApproval;
 };
 const keys = ['mode', 'appId', 'sellerId', 'notifyUrl', 'returnUrl', 'privateKeyPath', 'publicKeyPath',
   'checkoutTitle', 'callbackPort', 'subjects', 'termsRevision'];
@@ -41,8 +42,9 @@ export function configuredAlipay(db: Database, env: AppEnv, variables = process.
   if (!raw || typeof raw !== 'object') throw new Error('Invalid Alipay checkout configuration');
   const config = raw as Config;
   const mode: PaymentMode = sandbox ? 'sandbox' : 'production';
-  if (Object.keys(config).length !== keys.length ||
-      !keys.every(key => Object.hasOwn(config, key)) || config.mode !== mode ||
+  const required = production ? [...keys, 'approval'] : keys;
+  if (Object.keys(config).length !== required.length ||
+      !required.every(key => Object.hasOwn(config, key)) || config.mode !== mode ||
       ![config.appId, config.sellerId, config.notifyUrl, config.returnUrl, config.privateKeyPath,
         config.publicKeyPath, config.termsRevision].every(value => typeof value === 'string') ||
       !Number.isInteger(config.callbackPort) || config.callbackPort < 1024 || config.callbackPort > 65535 ||
@@ -61,7 +63,7 @@ export function configuredAlipay(db: Database, env: AppEnv, variables = process.
     ...config, mode, privateKey: privateText(config.privateKeyPath, 16384),
     alipayPublicKey: privateText(config.publicKeyPath, 16384),
   });
-  return { orders: new AlipayOrders(db, provider, config.subjects, config.termsRevision), callbackPath: notify.pathname, port: config.callbackPort };
+  return { orders: new AlipayOrders(db, provider, config.subjects, config.termsRevision, Date.now, config.approval), callbackPath: notify.pathname, port: config.callbackPort };
 }
 
 const digest = (text: string) => createHash('sha256').update(text).digest();

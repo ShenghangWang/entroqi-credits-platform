@@ -1,9 +1,10 @@
+import { RestrictedPurchase, type PurchaseApproval } from './restricted-purchase.js';
 import { randomUUID } from 'node:crypto';
 import { companyApplications } from '../company/registry.js';
 import type { Database, DatabaseClient } from '../db/pool.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../domain/errors.js';
 import { VerifiedBundleSettlementWriter } from '../pricing/bundle-service.js';
-import { active, json, VerifiedSettlementWriter, type CommercialPrincipal, type VerifiedSettlement } from '../pricing/commercial-service.js';
+import { active, json, VerifiedSettlementWriter, type CommercialPrincipal, type QuoteSnapshot, type VerifiedSettlement } from '../pricing/commercial-service.js';
 import { orderNumberPattern, type CheckoutProvider, type PaymentOrder, type RefundOrder, type VerifiedPaymentNotice } from './alipay.js';
 
 type QuoteKind = 'single' | 'bundle';
@@ -15,11 +16,7 @@ type StoredOrder = Record<string, unknown> & {
   period_start: number; period_end: number; trade_no: string | null;
   notified_paid_at: number | null; paid_at: number | null; refund_ack: number; status: State;
 };
-type Quote = {
-  quoteId: string; issuer: string; subject: string; application?: string; bundleQuoteId?: string;
-  terms?: { schemaVersion: number }; applications?: string[];
-  amountMinor: string; currency: 'CNY'; createdAt: number; expiresAt: number; periodStart: number; periodEnd: number;
-};
+type Quote = QuoteSnapshot & { applications?: string[]; periodStart: number; periodEnd: number };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const reservedOrder = 'Active payment already covers one of the selected products';
 
@@ -38,15 +35,21 @@ function checkEvidence(row: StoredOrder, evidence: VerifiedPaymentNotice) {
 export class AlipayOrders {
   private readonly single: VerifiedSettlementWriter;
   private readonly bundle: VerifiedBundleSettlementWriter;
+  readonly restriction?: RestrictedPurchase;
   private readonly subjects: ReadonlySet<string>;
 
   constructor(private readonly db: Database, private readonly provider: CheckoutProvider,
-    subjects: readonly string[], private readonly termsRevision: string, private readonly now = Date.now) {
+    subjects: readonly string[], private readonly termsRevision: string, private readonly now = Date.now,
+    approval?: PurchaseApproval) {
     if (!subjects.length || subjects.length > 32 ||
         subjects.some(subject => typeof subject !== 'string' || !/^[A-Za-z0-9_-]{1,191}$/.test(subject))) {
       throw new Error('A restricted checkout needs an explicit customer allowlist');
     }
     if (!/^[A-Za-z0-9._-]{1,64}$/.test(termsRevision)) throw new Error('Checkout requires versioned service and refund terms');
+    if (provider.merchant.mode === 'production') {
+      if (subjects.length !== 1 || !approval) throw new Error('A single approved production purchase is required');
+      this.restriction = new RestrictedPurchase(db, provider.merchant, subjects[0]!, termsRevision, approval, now);
+    } else if (approval !== undefined) throw new Error('Production approval is invalid in the sandbox');
     this.subjects = new Set(subjects);
     const verify = () => Promise.reject(new Error('Use the trusted payment coordinator'));
     this.single = new VerifiedSettlementWriter(db, verify);
@@ -95,10 +98,14 @@ export class AlipayOrders {
     if (!this.subjects.has(who.subject)) throw new ForbiddenError('Checkout is restricted');
     if (!uuid.test(quoteId)) throw new BadRequestError('Invalid checkout quote');
     if (termsRevision !== this.termsRevision) throw new ConflictError('Read and accept the current checkout terms');
+    this.restriction?.checkRequest(who, kind, quoteId);
     const { mode, appId, sellerId } = this.provider.merchant;
     const row = await this.db.withTransaction(async client => {
+      // Serialize restricted retries on the same customer lock used during acceptance.
+      if (this.restriction) await active(client, who);
       const { quote, applications } = await this.quote(client, who, kind, quoteId);
-      await active(client, who);
+      if (this.restriction) await this.restriction.verifyOrder(client, quote);
+      else await active(client, who);
       const now = this.now();
       const expiresAt = Math.floor(quote.expiresAt / 1000) * 1000;
       if (expiresAt <= now + 1000) throw new ConflictError('Checkout quote has expired');
