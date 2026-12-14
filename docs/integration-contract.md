@@ -54,6 +54,12 @@ Before a paid API is introduced, derive app/payer from the authenticated scope; 
 
 Delivery remains the [B01–B07 commercial queue](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/commercial/billing-delivery.md), with the existing [B03/B05 hardening spec](tasks/B03-B05-lifecycle-financial-hardening.md). Catalog/payment/refund/entitlement/storage/worker/provider/race/restore gates are still open. Free local Simulation work must remain available through billing outages.
 
+## Product feature coverage
+
+Use `POST /v1/commercial` with the private application's commercial permission, `action=features`, the verified subject and the product context version. The response lists free capabilities and only the additional features covered by that application's current access. The `basis` field describes the contract. Check the feature list for the specific operation. Identity, ownership and operational release checks still apply.
+
+Simulation comparison ZIP requires an active paid subscription. A trial or historical license preserves its original rights and free exports without adding ZIP. Each Atlas includes protected concept details and research downloads during that Atlas's own active trial or paid coverage. Refund or expiry removes the relevant coverage. Recompute from current records for every protected request. Trial availability is a separately reviewed price term.
+
 ## Company bundles, 3 November 2026
 
 `POST /v1/bundles` requires a company credential with explicit `bundles` permission. Actions are `catalog` (only public published metadata), `preview` (distinct app set and common period), and `quote` (same selection, expected fingerprint, idempotency key and verified company subject supplied by the trusted BFF). Unknown fields and customer-supplied amounts/discounts are rejected. The Simulation BFF uses the existing session/CSRF/identity-change boundary and returns only checked public projections. The Atlas services keep their ordinary scoped credentials/access checks.

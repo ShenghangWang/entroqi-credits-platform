@@ -227,3 +227,33 @@ it('projects access only in the calling app and never issues an introductory tri
   expect(trial.expiresAt-trial.startedAt).toBe(7*86400000);
  } finally {await app.close()}
 });
+
+it('keeps the comparison ZIP paid-only through a trial, subscription and refund', async () => {
+  const who = await customer();
+  const offer = await publish(0, 1, '100.00', 7);
+  const app = await buildPrivateApp(db, credentials);
+  async function coverage() {
+    const response = await app.inject({
+      method: 'POST', url: '/v1/commercial',
+      headers: { authorization: 'Bearer ' + credentials[0]!.token },
+      payload: { action: 'features', version: 'v1', subject: who().subject },
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json<{ basis: string; features: string[] }>();
+  }
+  try {
+    const free = await coverage();
+    expect(free.features).toContain('csv-export');
+    await service().startTrial(who(), 'v1', offer.id);
+    const trial = { ...free, basis: 'trial' };
+    expect(await coverage()).toEqual(trial);
+    const quote = await service().quote(who(), 'v1', offer.id, randomUUID());
+    const proof = payment(quote);
+    await writer().apply(proof);
+    expect(await coverage()).toEqual({ ...free, basis: 'paid', features: [...free.features, 'scenario-comparison-zip'] });
+    await writer().apply({ ...proof, eventId: randomUUID(), state: 'refunded' });
+    expect(await coverage()).toEqual(trial);
+  } finally {
+    await app.close();
+  }
+});
