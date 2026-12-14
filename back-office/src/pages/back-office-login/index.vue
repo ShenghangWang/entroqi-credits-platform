@@ -19,6 +19,7 @@ watch(()=>route.path,path=>{showRecovery.value=path==='/back-office/recovery'})
 const companyRecoveryUrl = ref<string | null>(null)
 const ownerMailReady = ref(false)
 const staffTotpRequired = ref(false)
+const invitationAllowed = ref(false)
 const enrollmentAllowed = ref(false)
 const enrollmentMode = ref(false)
 const settingsReady = ref(false)
@@ -26,11 +27,12 @@ const settingsFailed = ref(false)
 async function loadSettings() {
   settingsFailed.value = false
   try {
-    const result = await request.get<{data:{companyAccountRecoveryUrl:string|null;ownerEmailRecovery:{mailReady:boolean};staffTotpRequired?:boolean;staffTotpEnrollmentAllowed?:boolean}}>('/auth/recovery-options')
+    const result = await request.get<{data:{companyAccountRecoveryUrl:string|null;ownerEmailRecovery:{mailReady:boolean};staffTotpRequired?:boolean;staffTotpEnrollmentAllowed?:boolean;staffInvitationAllowed?:boolean}}>('/auth/recovery-options')
     companyRecoveryUrl.value = result.data.companyAccountRecoveryUrl
     ownerMailReady.value = result.data.ownerEmailRecovery.mailReady
     staffTotpRequired.value = result.data.staffTotpRequired === true
-    enrollmentAllowed.value = staffTotpRequired.value && result.data.staffTotpEnrollmentAllowed === true
+    invitationAllowed.value = staffTotpRequired.value && result.data.staffInvitationAllowed === true
+    enrollmentAllowed.value = invitationAllowed.value || (staffTotpRequired.value && result.data.staffTotpEnrollmentAllowed === true)
     settingsReady.value = true
   } catch { settingsFailed.value = true }
 }
@@ -67,7 +69,7 @@ async function handleSubmit() {
       ...(staffTotpRequired.value ? { code: form.code } : {}),
     }
     if (enrollmentMode.value) {
-      await request.post('/auth/totp/enroll', credentials)
+      await request.post(invitationAllowed.value ? '/auth/totp/activate' : '/auth/totp/enroll', credentials)
       enrollmentMode.value = false
       statusText.value = '绑定成功。请等待验证器生成下一组动态验证码，再登录积分后台。'
       return
@@ -119,7 +121,7 @@ async function handleSubmit() {
     <section class="login-panel" aria-label="积分后台登录">
       <div class="login-card">
         <h2>{{ enrollmentMode ? '绑定验证器' : '登录' }}</h2>
-        <p v-if="enrollmentMode">打开授权运维私下交给你的二维码。在 Microsoft Authenticator 中选择「添加账户 → 其他账户 → 扫描二维码」。输入应用显示的动态验证码确认绑定。</p>
+        <p v-if="enrollmentMode">打开单独交给你的验证器二维码。在 Microsoft Authenticator 中选择「添加账户 → 其他账户 → 扫描二维码」。输入应用显示的动态验证码确认绑定。</p>
         <p v-else-if="staffTotpRequired">输入操作员账号、私有凭证和 Microsoft Authenticator 的动态验证码。</p>
         <p v-else-if="settingsReady">输入已配置的操作员账号和私有凭证；后台角色由服务端决定。</p>
         <p v-if="statusText" role="status">{{ statusText }}</p>

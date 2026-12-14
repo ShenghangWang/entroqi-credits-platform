@@ -13,6 +13,7 @@ export interface OwnerCreationReceipt { key:string; actorId:string; requestHash:
 export interface StaffTotpFactor {
   operatorId: string;
   encryptedSeed: string;
+  invited?: true;
   enrollmentExpiresAt: number | null;
   lastStep: number | null;
   failures: number[];
@@ -33,7 +34,10 @@ export function parseStaffDocument(raw: string): StaffDocument {
   parsePlatformOperators(JSON.stringify(document.operators));
   const factors = document.totpFactors;
   if (factors !== undefined && (!Array.isArray(factors) || factors.length > document.operators.length || factors.some(factor =>
-    !factor || Object.keys(factor).sort().join(',') !== 'encryptedSeed,enrollmentExpiresAt,failures,lastStep,operatorId' ||
+    !factor || Object.keys(factor).filter(k => k !== 'invited').sort().join(',') !== 'encryptedSeed,enrollmentExpiresAt,failures,lastStep,operatorId' ||
+    factor.invited !== undefined && (factor.invited !== true || factor.enrollmentExpiresAt === null ||
+      !document.operators.some(op => op.id === factor.operatorId && op.role === 'developer') ||
+      !document.ownerCreations?.some(r => r.targetId === factor.operatorId)) ||
     !document.operators.some(operator => operator.id === factor.operatorId) ||
     typeof factor.encryptedSeed !== 'string' || !/^[A-Za-z0-9_-]{64}$/.test(factor.encryptedSeed) ||
     !(factor.enrollmentExpiresAt === null ? integer(factor.lastStep) : integer(factor.enrollmentExpiresAt) && factor.lastStep === null) ||

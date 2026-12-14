@@ -6,10 +6,8 @@ import {requestHash} from '../http/request-hash.js';
 import {PricingCatalog,type DraftPrice} from './catalog.js';
 import {SubscriptionCatalog} from './subscription-catalog.js';
 import {planDefinition} from './subscription-terms.js';
-import {reviewCostScenario} from './cost-calculator.js';
 import {CommercialService,VerifiedSettlementWriter,active,claimVerifiedPayment,type CommercialPrincipal,type QuoteSnapshot,type VerifiedSettlement} from './commercial-service.js';
-import {selection,bundleKey,allocateDiscount,decode,action,finish,type BundleRule} from './bundle-rules.js';
-const money=(minor:string)=>{const n=BigInt(minor);return `${n/100n}.${String(n%100n).padStart(2,'0')}`;};
+import {discountedLineEligible,selection,bundleKey,allocateDiscount,decode,action,finish,type BundleRule} from './bundle-rules.js';
 export interface BundleSelection {applications:string[];intervalMonths:number}
 export class BundleService {
  constructor(private db:Database,private now=Date.now){}
@@ -33,7 +31,7 @@ export class BundleService {
   const allocation=allocateDiscount(components.map(c=>({application:c.application,amountMinor:c.offer.amountMinor})),applied?rule.discountBps:0);
   const lines=allocation.lines.map(line=>{
    const component=components.find(c=>c.application===line.application)!;
-   const eligible=component.offer.eligibleForSale&&component.offer.validUntil>this.now()&&reviewCostScenario({...component.draft.scenario,retailPrice:money(line.amountMinor)},component.offer.priceVersionId,component.offer.validUntil,this.now()).eligibleForSale;
+   const eligible=component.offer.eligibleForSale&&discountedLineEligible(component.draft,component.offer.priceVersionId,line.amountMinor,this.now());
    return {...line,name:component.name,priceVersionId:component.offer.priceVersionId,eligibleForSale:eligible};
   });
   const fingerprint=requestHash({chosen,ruleVersionId:head?.published_version_id??null,allocation,priceVersions:lines.map(l=>l.priceVersionId)});

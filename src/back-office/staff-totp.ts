@@ -24,10 +24,22 @@ export function isStaffOrigin(origin: string) {
 export async function configuredStaffTotp(source: OperatorSource): Promise<StaffTotp | undefined> {
   const keyFile = process.env.CREDITS_STAFF_TOTP_KEY_FILE;
   const enrollmentOrigin = process.env.CREDITS_STAFF_TOTP_ENROLLMENT_ORIGIN || undefined;
-  if (!keyFile && !enrollmentOrigin) return undefined;
+  const creatorId = process.env.CREDITS_STAFF_CREATOR_ID || undefined;
+  const invitationOrigin = process.env.CREDITS_STAFF_INVITATION_ORIGIN || undefined;
+  if (!keyFile && !enrollmentOrigin && !creatorId && !invitationOrigin) {
+    if (source.file && (await source.readDocument()).totpFactors?.length) throw new Error('Cannot disable MFA on an enrolled staff authority');
+    return undefined;
+  }
   if (!keyFile || !source.file) throw new Error('Staff TOTP requires a private key file and managed staff authority');
   if (enrollmentOrigin && (!isStaffOrigin(enrollmentOrigin) || !loopbackOrigin(new URL(enrollmentOrigin)))) throw new Error('Staff enrollment requires an exact loopback origin');
-  return new StaffTotp(source.file, source, await readStaffTotpKey(keyFile), enrollmentOrigin);
+  if (invitationOrigin && (!creatorId || !isStaffOrigin(invitationOrigin) || new URL(invitationOrigin).protocol !== 'https:')) throw new Error('Owner invitations require an exact HTTPS origin and designated creator');
+  if (creatorId) {
+    const doc = await source.readDocument();
+    const owner = doc.operators.find(op => op.id === creatorId);
+    if (!owner || (owner.role ?? 'developer') !== 'developer' || doc.ownerCreations?.some(receipt => receipt.targetId === creatorId)) throw new Error('Choose an original named owner for staff creation');
+    if (!enrollmentOrigin && !invitationOrigin) throw new Error('Configure an enrollment origin for owner invitations');
+  }
+  return new StaffTotp(source.file, source, await readStaffTotpKey(keyFile), enrollmentOrigin, creatorId, invitationOrigin);
 }
 
 export async function readStaffTotpKey(path: string): Promise<Buffer> {
@@ -68,14 +80,37 @@ export function enrolledStaffFactor(document: StaffDocument, operatorId: string)
 type Check = { kind: 'accepted'; factor: string } | { kind: 'rejected' } | { kind: 'limited'; retryAfter: number };
 
 export class StaffTotp {
-  constructor(private readonly file: string, private readonly source: OperatorSource, private readonly key: Buffer, readonly enrollmentOrigin?: string) {}
+  constructor(private readonly file: string, private readonly source: OperatorSource, private readonly key: Buffer, readonly enrollmentOrigin?: string,
+      readonly creatorId?: string, readonly invitationOrigin?: string) {}
 
-  async check(operator: PlatformOperator, code: unknown, enrollment: boolean, now = Date.now()): Promise<Check> {
+  canInvite(operator: PlatformOperator) {
+    return this.creatorId === operator.id && (operator.role ?? 'developer') === 'developer' && !operator.readOnlyReviewer;
+  }
+
+  async issueInvitation(document: StaffDocument, id: string, now: number) {
+    const seed = randomBytes(20);
+    const enrollmentExpiresAt = now + enrollmentDuration;
+    const qr = await QRCode.toDataURL(authenticator(id, seed).toString(), { width: 320 });
+    document.totpFactors = (document.totpFactors ?? []).filter(f => f.operatorId !== id);
+    document.totpFactors.push({ operatorId: id, invited: true, encryptedSeed: seal(this.key, id, seed), enrollmentExpiresAt, lastStep: null, failures: [] });
+    return { qr, enrollmentExpiresAt };
+  }
+
+  async check(operator: PlatformOperator, code: unknown, enrollment: boolean | 'invitation', now = Date.now()): Promise<Check> {
     return withLock(this.file, async () => {
       const document = await this.source.readDocument();
+      const result = this.consume(document, operator, code, enrollment, now);
+      if (result.kind !== 'limited') await atomicReplace(this.file, serializeStaffDocument(document));
+      return result;
+    }, 2000);
+  }
+
+  // The caller holds the authority lock and must persist failures as well as successes.
+  consume(document: StaffDocument, operator: PlatformOperator, code: unknown, enrollment: boolean | 'invitation', now: number): Check {
       const current = document.operators.find(candidate => candidate.id === operator.id);
       const factor = document.totpFactors?.find(candidate => candidate.operatorId === operator.id);
       if (!current || operatorFingerprint(current) !== operatorFingerprint(operator) || !factor ||
+          (enrollment === 'invitation' && !factor.invited) ||
           (enrollment ? factor.enrollmentExpiresAt === null || factor.enrollmentExpiresAt <= now : factor.enrollmentExpiresAt !== null)) return { kind: 'rejected' };
 
       const cutoff = now - retrySeconds * 1000;
@@ -89,18 +124,16 @@ export class StaffTotp {
       const step = delta === null ? null : Math.floor(now / (stepSeconds * 1000)) + delta;
       if (step === null || step <= (factor.lastStep ?? -1)) {
         factor.failures = [...failures, now];
-        await atomicReplace(this.file, serializeStaffDocument(document));
         return { kind: 'rejected' };
       }
       factor.lastStep = step;
       factor.failures = [];
       if (enrollment) {
         factor.enrollmentExpiresAt = null;
+        delete factor.invited;
         queueStaffAudit(document, { actorId: operator.id, action: 'staff.totp_enrolled', targetId: operator.id, reason: 'Confirmed the staged authenticator', details: { status: 'active' } }, now);
       }
-      await atomicReplace(this.file, serializeStaffDocument(document));
       return { kind: 'accepted', factor: factor.encryptedSeed };
-    }, 2000);
   }
 }
 

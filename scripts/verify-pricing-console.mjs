@@ -23,7 +23,7 @@ try{
  const offers=async()=>{const r=await fetch(origin+'/v1/offers/'+encodeURIComponent(base),{headers:{authorization:'Bearer '+services[0].token}});assert.equal(r.status,200);return r.json()};
  const pick=async label=>{await page.locator('.plan-choice').filter({has:page.getByText(label,{exact:true})}).click()};
  const confirm=async(withdraw=false)=>{await page.getByLabel('发布原因',{exact:true}).fill(withdraw?'Owner confirms withdrawal while preserving paid periods':'Owner confirms this app and subscription price');const button=page.getByRole('button',{name:withdraw?'确认停售并生效':'确认发布价格并生效',exact:true});assert.equal(await button.isEnabled(),false);await page.getByRole('checkbox',{name:'我已核对应用、付款周期、总价和可购买状态',exact:true}).check();await button.click();await page.getByText('已确认发布并生效。已支付用户的价格与到期日保持不变。',{exact:true}).waitFor()};
- const createAPI=async p=>{const h=await call('/products/'+encodeURIComponent(base)),selected=h.plans.find(row=>row.months===p.months);const draft=await call('/versions',{productCode:base,label:'Explicit browser fixture',billingType:'subscription',unit:p.id,price:p.price,expectedRevision:selected.history.revision,scenario:{retailPrice:p.price,salesVolume:'10',monthlyFixedCost:'50',supportMinutes:'1',supportHourlyCost:'60',paymentFixedFee:'0',paymentFeeBps:0,taxReserveBps:0,refundReserveBps:0,targetMarginBps:6000,expenses:[]},validUntil:Date.now()+86400000,evidenceNote:'Explicit isolated fixture full-period service costs',terms:{schemaVersion:2,model:'subscription',intervalMonths:p.months,available:true,trial:{enabled:p.months===1,days:p.months===1?14:0},renewal:'manual'},idempotencyKey:randomUUID()});return{draft,head:selected.history.publishedPriceId}};
+ const createAPI=async (p,product=base)=>{const h=await call('/products/'+encodeURIComponent(product)),selected=h.plans.find(row=>row.months===p.months);const draft=await call('/versions',{productCode:product,label:'Explicit browser fixture',billingType:'subscription',unit:p.id,price:p.price,expectedRevision:selected.history.revision,scenario:{retailPrice:p.price,salesVolume:'10',monthlyFixedCost:'50',supportMinutes:'1',supportHourlyCost:'60',paymentFixedFee:'0',paymentFeeBps:0,taxReserveBps:0,refundReserveBps:0,targetMarginBps:6000,expenses:[]},validUntil:Date.now()+86400000,evidenceNote:'Explicit isolated fixture full-period service costs',terms:{schemaVersion:2,model:'subscription',intervalMonths:p.months,available:true,trial:{enabled:p.months===1,days:p.months===1?14:0},renewal:'manual'},idempotencyKey:randomUUID()});return{draft,head:selected.history.publishedPriceId}};
  if(!fullUI){const result=await call('/calculate',{retailPrice:'100.00',salesVolume:'10',monthlyFixedCost:'50',supportMinutes:'30',supportHourlyCost:'20',paymentFixedFee:'0',paymentFeeBps:200,taxReserveBps:100,refundReserveBps:100,targetMarginBps:6000,expenses:[{label:'Compute fixture',category:'infrastructure',quantity:'2',unitSize:'1',unitRate:'3',currency:'CNY',fxToCny:'1'}],ai:{currency:'USD',fxToCny:'7',inputTokens:'1000000',cachedInputTokens:'0',cacheWriteTokens:'0',outputTokens:'0',inputPerMillion:'2',cachedPerMillion:'0',cacheWritePerMillion:'0',outputPerMillion:'0',requests:'0',requestFee:'0'}});assert.equal(result.contributionRounded,'66.00');assert.equal(result.estimatedMonthlyOperatingProfit,'610.00');checks.push('Real browser session calculator returns independently checked66 contribution and610 estimated monthly profit.');}
  for(const p of periods){
   if(fullUI){
@@ -60,6 +60,29 @@ try{
  if(fullUI){
   await pick('两年付');assert.equal(await page.getByLabel('发布后允许购买此方案',{exact:true}).isChecked(),false);await page.getByLabel('本周期总价（人民币）',{exact:true}).fill('1599.00');await page.getByLabel('发布后允许购买此方案',{exact:true}).check();await page.getByRole('button',{name:'审核并发布价格',exact:true}).click();await page.getByRole('dialog',{name:'确认发布方案',exact:true}).waitFor();await confirm();assert.equal((await offers()).plans.find(p=>p.terms.intervalMonths===24).amountMinor,'159900');assert.equal((await call('/contracts?application=simulation')).rows[0].amountMinor,'149900');
   await pick('月付');await page.getByLabel('本周期总价（人民币）',{exact:true}).fill('110.00');assert.equal((await offers()).plans.find(p=>p.terms.intervalMonths===1).amountMinor,'10000');await page.reload();await page.waitForFunction(()=>document.querySelector('.candidate')?.textContent.includes('100.00'));
+  const second=companyApplications[1].priceProductCode;
+  const {draft:secondDraft}=await createAPI({...periods[0],price:'50.00'},second);
+  const panel=page.getByRole('region',{name:'多应用组合优惠'});
+  for(const product of companyApplications.slice(0,2))await panel.getByRole('checkbox',{name:product.name,exact:true}).check();
+  await panel.getByLabel('优惠比例（%）',{exact:true}).fill('8');
+  await panel.getByText('试算组合价格',{exact:true}).click();
+  await panel.getByText(/组合总价 ¥138.00/).waitFor();
+  await panel.getByText(/单买 ¥150.00 · 节省 ¥12.00/).waitFor();
+  await panel.getByLabel('组合名称',{exact:true}).fill('Synthetic pair');
+  await panel.getByLabel('优惠与成本复核说明').fill('Synthetic review, isolated fixture');
+  await panel.getByText('保存组合优惠草稿',{exact:true}).click();
+  await panel.getByText(/组合优惠草稿已保存/).waitFor();
+  await panel.getByText('复核组合发布',{exact:true}).click();
+  await panel.getByText(/缺少该周期/).waitFor();
+  await call('/products/'+encodeURIComponent(second)+'/publish',{intervalMonths:1,priceVersionId:secondDraft.priceVersionId,expectedPublishedId:null,note:'Synthetic companion approval',idempotencyKey:randomUUID()});
+  await panel.getByText('复核组合发布',{exact:true}).click();
+  const confirmBundle=page.getByRole('dialog',{name:'确认发布组合优惠'});
+  await confirmBundle.getByText(/组合总价 ¥138.00/).waitFor();
+  await confirmBundle.getByLabel('组合发布原因').fill('Isolated pricing review');
+  await confirmBundle.getByRole('checkbox').check();
+  await confirmBundle.getByRole('button',{name:'确认发布组合优惠',exact:true}).click();
+  await panel.getByText(/组合优惠已确认发布/).waitFor();
+  checks.push('The staff draft calculation and published price review agree. Missing published components block confirmation.');
   await page.screenshot({path:'artifacts-pricing/original-back-office-pricing.png',fullPage:true});
  }
  assert.equal((await fetch(origin+'/v1/offers/atlas-ai%3Aaccess',{headers:{authorization:'Bearer '+services[0].token}})).status,403);assert.equal((await fetch(origin+'/v1/pricing/console.js')).status,404);assert.equal((await fetch(origin+'/v1/platform/console.js')).status,404);

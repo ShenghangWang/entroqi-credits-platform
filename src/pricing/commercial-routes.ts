@@ -1,3 +1,4 @@
+import { featureCoverage } from './feature-policy.js';
 import type { RestrictedPurchase } from '../checkout/restricted-purchase.js';
 import type { FastifyInstance } from 'fastify';
 import type { Database } from '../db/pool.js';
@@ -8,8 +9,8 @@ import { CommercialService } from './commercial-service.js';
 const digest=(text:string)=>createHash('sha256').update(text).digest();
 export function registerCommercialRoutes(app:FastifyInstance,db:Database,credentials:ServiceCredential[],restriction?:RestrictedPurchase){
   const commercial=new CommercialService(db);
-  app.post<{Body:{subject:string;action:'status'|'trial'|'quote';version:string;expectedPriceVersionId?:string;idempotencyKey?:string}}>('/v1/commercial',{
-    schema:{body:{type:'object',additionalProperties:false,required:['subject','action','version'],properties:{subject:{type:'string',pattern:'^[A-Za-z0-9_-]{1,191}$'},action:{enum:['status','trial','quote']},version:{type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'},expectedPriceVersionId:{type:'string',pattern:'^[a-f0-9-]{36}$'},idempotencyKey:{type:'string',pattern:'^[a-f0-9-]{36}$'}}}},
+  app.post<{Body:{subject:string;action:'status'|'features'|'trial'|'quote';version:string;expectedPriceVersionId?:string;idempotencyKey?:string}}>('/v1/commercial',{
+    schema:{body:{type:'object',additionalProperties:false,required:['subject','action','version'],properties:{subject:{type:'string',pattern:'^[A-Za-z0-9_-]{1,191}$'},action:{enum:['status','features','trial','quote']},version:{type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'},expectedPriceVersionId:{type:'string',pattern:'^[a-f0-9-]{36}$'},idempotencyKey:{type:'string',pattern:'^[a-f0-9-]{36}$'}}}},
   },async(request,reply)=>{
     reply.header('Cache-Control','no-store');
     const token=request.headers.authorization;
@@ -18,9 +19,10 @@ export function registerCommercialRoutes(app:FastifyInstance,db:Database,credent
     if(!client)return reply.code(401).send({error:'unauthorized'});
     if(client.identityMode!=='company'||!client.permissions.includes('commercial'))return reply.code(403).send({error:'forbidden'});
     const{subject,action,version,expectedPriceVersionId,idempotencyKey}=request.body;
-    if(action==='status'?(expectedPriceVersionId!==undefined||idempotencyKey!==undefined):!expectedPriceVersionId || action==='trial'&&idempotencyKey!==undefined || action==='quote'&&!idempotencyKey)return reply.code(400).send({error:'invalid_action_fields'});
+    if(action==='status'||action==='features'?(expectedPriceVersionId!==undefined||idempotencyKey!==undefined):!expectedPriceVersionId || action==='trial'&&idempotencyKey!==undefined || action==='quote'&&!idempotencyKey)return reply.code(400).send({error:'invalid_action_fields'});
     const who={application:client.application,issuer:client.issuer,subject};
     try {
+      if (action === 'features') return featureCoverage(await commercial.access(who,version));
       if (action === 'status') return await commercial.access(who, version);
       if (restriction) {
         if (action !== 'quote' || !client.permissions.includes('checkout')) return reply.code(403).send({error:'forbidden'});

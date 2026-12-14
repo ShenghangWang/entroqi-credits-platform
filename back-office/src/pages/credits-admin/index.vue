@@ -5523,7 +5523,7 @@ const settlementApplicationColumns: DataTableColumns<PlatformSettlementApplicati
           </div>
           <div class="admin-collapse-body">
             <div class="admin-action-row" aria-label="开发者创建账号">
-              <NButton type="primary" @click="ownerRouter.push('/back-office/owners?create=1')">创建公司所有者</NButton>
+              <NButton v-if="authStore.canCreateOwner" type="primary" @click="ownerRouter.push('/back-office/owners?create=1')">创建公司所有者</NButton>
               <NButton type="primary" @click="openCreateAccountModal('admin')">
                 <template #icon>
                   <Icon icon="mdi:account-tie-outline" />

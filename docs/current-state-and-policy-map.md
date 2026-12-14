@@ -6,6 +6,10 @@ For authorized Entroqi maintainers, the [Entroqi master guide](https://github.co
 
 ## Resume baseline and evidence
 
+**15 December 2026 candidate, PR 7.** The [staff-only entry point](../src/staff-server.ts) requires managed MFA, an exact HTTPS host and a designated original creator. [Owner invitations](company-console.md#named-owner-invitations) require a fresh factor and issue a one-time credential and short-lived QR. Other owners keep their pricing scopes. [Bundle review](bundle-pricing-plan.md#console-review-and-application-access) uses separate draft and published previews, guards cost and revision changes and preserves withdrawal. Feature coverage is derived from the authenticated app. Trial eligibility is per company identity and product across intervals.
+
+Local validation passed type checking, lint, 194 unit tests, both builds, migration replay, 68 tests on isolated MySQL and both original Vue browser suites. The browser verified a disposable invited owner, direct-link denial of creation for that owner, and separate price-draft and publication history. Check the exact hosted revision before release. These results confer no live merchant, publication or customer entitlement.
+
 The public dependency candidate [PR 5](https://github.com/ShenghangWang/entroqi-credits-platform/pull/5) updates the Fastify Static `glob` override. Verification passed on `bf32e208c72269fad0e4cd0af5f863fbd6ec1c75`. Check the PR and the fetched branch before selecting source. [Credits verification](https://github.com/ShenghangWang/entroqi-credits-platform/actions/runs/46725391092)
 
 The [4 December finance workflow rehearsal](first-web-release-readiness.md#finance-workflow-rehearsal-4-december-2026) records the disposable MySQL and original-console checks on that same runtime revision, along with the remaining merchant gates.

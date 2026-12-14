@@ -38,7 +38,7 @@ const selected=(apps=[scopes[0]!,scopes[1]!],months=1)=>({applications:apps,inte
 const rule=(extra:Partial<BundleRule>={}):BundleRule=>({...selected(),intervalMonths:1,discountBps:1000,available:true,label:'Explicit bundle fixture',evidenceNote:'Synthetic existing-cost review only; no real price decision',validUntil:now+7200000,...extra});
 async function publishRule(input=rule()){
  const history=(await rules().history(scopes)).filter(v=>JSON.stringify(v.payload.applications)===JSON.stringify([...input.applications].sort())&&v.payload.intervalMonths===input.intervalMonths),revision=Math.max(0,...history.map(v=>v.revision)),previous=history[0]?.published_version_id??null;
- const saved=await rules().save(owner.id,randomUUID(),input,revision,scopes);await rules().publish(owner.id,randomUUID(),String(saved.versionId),previous,'Explicit fixture discount confirmation',scopes);return saved;
+ const saved=await rules().save(owner.id,randomUUID(),input,revision,scopes);await rules().publish(owner.id,randomUUID(),String(saved.versionId),previous,'Explicit fixture discount confirmation',scopes,input.available?(await rules().preview({...input,source:'published'},scopes)).fingerprint:null);return saved;
 }
 async function setup(){for(let i=0;i<3;i++)for(const m of [1,3,12,24] as const)await publish(i,m,'100.00',0);return await customer();}
 function bundlePayment(q:Record<string,unknown>,overrides:Partial<VerifiedSettlement>={}):VerifiedSettlement{return {provider:'bundle-fixture',eventId:randomUUID(),paymentId:randomUUID(),quoteId:String(q.quoteId),state:'paid',amountMinor:String(q.amountMinor),currency:'CNY',paidAt:now,periodStart:Number(q.periodStart),periodEnd:Number(q.periodEnd),...overrides};}
@@ -47,10 +47,10 @@ it('keeps drafts private, publishes an exact combination/period, detects concurr
  await setup();const input=rule(),saved=await rules().save(owner.id,randomUUID(),input,0,scopes);
  expect((await bundle().preview(selected())).discountBps).toBe(0);
  await expect(rules().save(owner.id,randomUUID(),input,0,scopes)).rejects.toThrow(/history changed/);
- await rules().publish(owner.id,randomUUID(),String(saved.versionId),null,'Owner approved exact fixture',scopes);
+ await rules().publish(owner.id,randomUUID(),String(saved.versionId),null,'Owner approved exact fixture',scopes,(await rules().preview({...input,source:'published'},scopes)).fingerprint);
  expect((await bundle().preview(selected())).amountMinor).toBe('18000');expect((await bundle().preview(selected([scopes[1]!,scopes[0]!]))).amountMinor).toBe('18000');
  expect((await bundle().preview(selected(scopes))).discountBps).toBe(0);expect((await bundle().preview(selected(undefined,12))).discountBps).toBe(0);
- await expect(rules().publish(owner.id,randomUUID(),String(saved.versionId),null,'Stale publication fixture',scopes)).rejects.toThrow(/changed/);
+ await expect(rules().publish(owner.id,randomUUID(),String(saved.versionId),null,'Stale publication fixture',scopes,null)).rejects.toThrow(/changed/);
  await expect(rules().save(owner.id,randomUUID(),rule(),1,[scopes[0]!])).rejects.toThrow(/scope/);
  const audit=await listAudit(db,scopes,1,100);expect(audit.rows.some(e=>e.actorId===owner.id&&e.action==='bundles.draft_saved')).toBe(true);expect(audit.rows.some(e=>e.actorId===owner.id&&e.action==='bundles.published')).toBe(true);
 });
@@ -76,8 +76,10 @@ it('refuses forged prices, stale reviews, single-line settlement and unequal exi
  await expect(bundle().quote(who(),selected(),fresh.fingerprint,randomUUID())).rejects.toThrow(/dates differ/);
 });
 it('rejects discounts below existing calculator costs and expired/withdrawn component plans',async()=>{
- const who=await setup();await publishRule(rule({discountBps:9900}));const p=await bundle().preview(selected());expect(p.eligibleForSale).toBe(false);await expect(bundle().quote(who(),selected(),p.fingerprint,randomUUID())).rejects.toThrow(/cost review/);
- await publishRule(rule({validUntil:now+1000}));now+=1001;expect((await bundle().preview(selected())).discountBps).toBe(0);
+ const who=await setup();await expect(publishRule(rule({discountBps:9900}))).rejects.toThrow(/cost review/);
+ // Simulate an already published rule made unaffordable by a later component change.
+ await publishRule(rule({discountBps:2000}));await publish(0,1,'16.00',0);const p=await bundle().preview(selected());expect(p.eligibleForSale).toBe(false);await expect(bundle().quote(who(),selected(),p.fingerprint,randomUUID())).rejects.toThrow(/cost review/);
+ await publish(0,1,'100.00',0);await publishRule(rule({validUntil:now+1000}));now+=1001;expect((await bundle().preview(selected())).discountBps).toBe(0);
  const a=await publish(1);await withdraw(a);await expect(bundle().preview(selected())).rejects.toThrow(/unavailable/);
  await db.query("update applications set status='disabled' where code=$1",[scopes[2]]);await expect(bundle().preview(selected([scopes[0]!,scopes[2]!]))).rejects.toThrow(/registered/);
 });
@@ -104,6 +106,12 @@ it('enforces private capability, staff scopes, origin and action shape through a
  expect((await app.inject({method:'POST',url:'/v1/bundles',payload:{action:'catalog'}})).statusCode).toBe(401);
  expect((await app.inject({method:'POST',url:'/v1/bundles',headers:header,payload:{action:'catalog'}})).json<{applications:unknown[]}>().applications).toHaveLength(3);
  const login=await app.inject({method:'POST',url:'/api/v1/auth/login',headers:{origin:'http://127.0.0.1:3100'},payload:{username:owner.id,password:owner.token}});const cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
+ const previewPath='/api/v1/platform/pricing/bundles/preview';
+ const proposal={...selected(),discountBps:800,source:'latest'};
+ expect((await app.inject({method:'POST',url:previewPath,headers:{cookie,origin:'https://foreign.example'},payload:proposal})).statusCode).toBe(403);
+ const read=await app.inject({method:'POST',url:previewPath,headers:{cookie,origin:'http://127.0.0.1:3100'},payload:proposal});
+ expect(read.json()).toMatchObject({data:{checkoutAvailable:false,amountMinor:'18400'}});
+ expect(read.body).not.toContain('supportHourlyCost');
  const path='/api/v1/platform/pricing/bundles/versions',payload={rule:rule(),expectedRevision:0,idempotencyKey:randomUUID()};
  expect((await app.inject({method:'POST',url:path,headers:{cookie,origin:'https://foreign.example'},payload})).statusCode).toBe(403);
  expect((await app.inject({method:'POST',url:path,headers:{cookie,origin:'http://127.0.0.1:3100'},payload})).statusCode).toBe(200);
@@ -117,7 +125,7 @@ it('adds a fourth registered product without introducing combination-specific pr
   await db.query("insert into applications(code,name,status) values($1,$2,'active')",[future.application,future.name]);
   await db.query('insert into company_application_products(application_code,issuer,product_key,catalog_id,access_key,base_path,price_product_code) values($1,$2,$3,$4,$5,$6,$7)',[future.application,COMPANY_ISSUER,future.productKey,future.catalogId,future.accessKey,future.basePath,future.priceProductCode]);
   await publish(3,12,'200.00',0);
-  const choice=selected([scopes[1]!,future.application],12),expanded=[...scopes,future.application];const saved=await rules().save(owner.id,randomUUID(),rule({...choice,intervalMonths:12,discountBps:1500}),0,expanded);await rules().publish(owner.id,randomUUID(),String(saved.versionId),null,'Fourth-product fixture review',expanded);
+  const choice=selected([scopes[1]!,future.application],12),expanded=[...scopes,future.application];const saved=await rules().save(owner.id,randomUUID(),rule({...choice,intervalMonths:12,discountBps:1500}),0,expanded);await rules().publish(owner.id,randomUUID(),String(saved.versionId),null,'Fourth-product fixture review',expanded,(await rules().preview({...choice,discountBps:1500,source:'published'},expanded)).fingerprint);
   const preview=await bundle().preview(choice);expect(preview.amountMinor).toBe('25500');
   const quote=await bundle().quote(who(),choice,preview.fingerprint,randomUUID());await bundleWriter().apply(bundlePayment(quote));
   const rows=await db.query<{application:string}>('select application from commercial_subscription_terms order by application');expect(rows.rows.map(r=>r.application)).toEqual(['atlas-simulation','future-app']);
@@ -155,4 +163,67 @@ it('refuses overlapping settlement even when a previous consistent read predates
  const waiting=new VerifiedBundleSettlementWriter(stale,e=>Promise.resolve(e as VerifiedSettlement)).apply(bundlePayment(b));await started;
  try{await bundleWriter().apply(bundlePayment(a));}finally{release()}
  await expect(waiting).rejects.toThrow(/overlap/);expect((await db.query('select count(*) n from commercial_subscription_terms')).rows[0]!.n).toBe(2);
+});
+
+it('keeps draft allocations separate, binds review to live components and lets an owner withdraw without live prices',async()=>{
+ await setup();
+ const input=rule({applications:scopes,discountBps:800});
+ const live={...input,source:'published' as const};
+ await expect(rules().preview(live,scopes.slice(1))).rejects.toThrow(/scope/);
+ const reviewed=await rules().preview(live,scopes);
+ expect(reviewed).toMatchObject({subtotalMinor:'30000',amountMinor:'27600',discountMinor:'2400',eligibleForSale:true});
+ await draft(0,1,'120.01',7);
+ const latest=await rules().preview({...live,source:'latest'},scopes);
+ expect(latest.lines.find(l=>l.application===scopes[0])).toMatchObject({trialDays:7,published:false,listAmountMinor:'12001'});
+ expect(latest.lines.reduce((sum,l)=>sum+BigInt(l.amountMinor),0n)).toBe(BigInt(latest.amountMinor));
+ expect((await rules().preview(live,scopes)).fingerprint).toBe(reviewed.fingerprint);
+ const saved=await rules().save(owner.id,randomUUID(),input,0,scopes);
+ const apply=(id:string,fp:string)=>rules().publish(owner.id,randomUUID(),id,null,'Synthetic published price review',scopes,fp);
+ await expect(apply(String(saved.versionId),latest.fingerprint)).rejects.toThrow(/changed/);
+ const replacement=await publish(0,1,'120.01',7);
+ await expect(apply(String(saved.versionId),reviewed.fingerprint)).rejects.toThrow(/changed/);
+ const next=await rules().save(owner.id,randomUUID(),input,1,scopes);
+ const fresh=await rules().preview(live,scopes);
+ await expect(apply(String(saved.versionId),fresh.fingerprint)).rejects.toThrow(/changed/);
+ await apply(String(next.versionId),fresh.fingerprint);
+ const customerReview=await bundle().preview(selected(scopes));
+ expect(customerReview.amountMinor).toBe(fresh.amountMinor);
+ for(const line of customerReview.lines)expect(fresh.lines.find(item=>item.application===line.application)).toMatchObject(line);
+ await withdraw(replacement);
+ await expect(rules().preview(live,scopes)).rejects.toThrow();
+ await publishRule({...input,available:false});
+});
+
+it('projects access only in the calling app and never issues an introductory trial after a paid or refunded bundle',async()=>{
+ const who=await setup(),app=await buildPrivateApp(db,credentials);
+ try{
+  const features=async(index:number)=>{
+   const r=await app.inject({method:'POST',url:'/v1/commercial',headers:{authorization:'Bearer '+credentials[index]!.token},
+     payload:{action:'features',version:'current',subject:who().subject}});
+   expect(r.statusCode).toBe(200);
+   return r.json<{application:string;features:string[];basis:string}>();
+  };
+  const base=await features(0);
+  expect(base.features).toContain('csv-export');
+  expect(base.features).not.toContain('scenario-comparison-zip');
+  const p=await bundle().preview(selected()),q=await bundle().quote(who(),selected(),p.fingerprint,randomUUID());
+  const w=bundleWriter(),proof=bundlePayment(q);
+  await w.apply(proof);
+  expect((await features(0)).features).toContain('scenario-comparison-zip');
+  expect((await features(1)).features).toContain('research-download');
+  expect((await features(2)).features).not.toContain('research-download');
+  const offer=await publish(1,12,'150.00',7);
+  await expect(service().startTrial(who(1),'current',offer.id)).rejects.toThrow(/first purchase/);
+  await w.apply({...proof,eventId:randomUUID(),state:'refunded'});
+  await expect(service().startTrial(who(1),'current',offer.id)).rejects.toThrow(/first purchase/);
+  expect(await features(0)).toEqual(base);
+  expect((await features(1)).features).toContain('personal-notes');
+  expect((await features(1)).features).not.toContain('concept-details');
+  const other=await publish(2,1,'90.00',7);
+  const trial=await service().startTrial(who(2),'current',other.id);
+  expect((await features(2)).basis).toBe('trial');
+  expect((await features(2)).features).toContain('research-download');
+  expect((await features(1)).features).not.toContain('research-download');
+  expect(trial.expiresAt-trial.startedAt).toBe(7*86400000);
+ } finally {await app.close()}
 });

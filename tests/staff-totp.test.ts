@@ -1,8 +1,8 @@
-import { createDecipheriv, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Secret, TOTP } from 'otpauth';
+import { codeGenerator } from './invitation-fixture.js';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, expect, it, vi } from 'vitest';
 import { atomicReplace, initializeStaffCredentials, provisionStaffReviewer } from '../src/back-office/credential-maintenance.js';
@@ -54,18 +54,6 @@ async function start(file: string) {
   const app = await buildPrivateApp(db, [customerService], [], [], file);
   apps.push(app);
   return app;
-}
-
-async function codeGenerator(file: string, key: Buffer, operatorId: string) {
-  const document = parseStaffDocument(await readFile(file, 'utf8'));
-  const factor = document.totpFactors?.find(item => item.operatorId === operatorId);
-  const bytes = Buffer.from(factor!.encryptedSeed, 'base64url');
-  const decoder = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-  decoder.setAAD(Buffer.from(`credits-staff-totp-v1:${operatorId}`));
-  decoder.setAuthTag(bytes.subarray(12, 28));
-  const seed = Buffer.concat([decoder.update(bytes.subarray(28)), decoder.final()]);
-  const generator = new TOTP({ digits: 6, period: 30, algorithm: 'SHA1', secret: Secret.fromHex(seed.toString('hex')) });
-  return (timestamp: number) => generator.generate({ timestamp });
 }
 
 function submit(app: FastifyInstance, operator: PlatformOperator, code: string | undefined, enrollment = false, origin = enrollment ? local : https) {

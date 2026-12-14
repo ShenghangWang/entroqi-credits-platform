@@ -41,6 +41,8 @@ function staffLoginIp(request: LoginRequest) {
 export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp) {
   const data = new BackOfficeData(db);
   const verified = new WeakMap<FastifyRequest, PlatformOperator>();
+  const sessionFactors = new WeakMap<FastifyRequest, string>();
+  const features = (op: PlatformOperator) => ({ ...backOfficeFeatures(agentsEnabled), canCreateOwner: Boolean(source.managed && totp?.canInvite(op)) });
   const snapshots = new WeakMap<FastifyRequest, PlatformOperator[]>();
   const throttle = new StaffLoginThrottle();
   const caller = (request: FastifyRequest) => verified.get(request);
@@ -66,10 +68,12 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     const operator = current.find(item => item.id === session.operator.id && operatorFingerprint(item) === operatorFingerprint(session.operator));
     if (!operator || roleOf(operator) === 'agent' && !agentsEnabled ||
         totp && (!session.factor || enrolledStaffFactor(document, operator.id) !== session.factor)) { sessions.delete(key); return undefined; }
+    if (session.factor) sessionFactors.set(request, session.factor);
     verified.set(request, operator); return operator;
   };
   const trustedOrigins = new Set((process.env.CREDITS_CONSOLE_ORIGINS ?? 'http://127.0.0.1:3100,http://localhost:3100').split(',').map(value => value.trim()));
   if (totp && ([...trustedOrigins].some(origin => !isStaffOrigin(origin)) || totp.enrollmentOrigin && !trustedOrigins.has(totp.enrollmentOrigin))) throw new Error('Staff TOTP requires exact HTTPS origins and an explicitly trusted loopback enrollment origin');
+  if (totp?.invitationOrigin && !trustedOrigins.has(totp.invitationOrigin)) throw new Error('Invite activation requires a trusted staff origin');
   const sameOrigin = (request: FastifyRequest) => typeof request.headers.origin === 'string' && trustedOrigins.has(request.headers.origin);
   const guard = async (request: FastifyRequest, reply: FastifyReply) => {
     reply.headers(common);
@@ -102,10 +106,10 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     const content=consoleAssets?.files.get(request.params.file);if(!content)return reply.code(404).send();
     return reply.headers(common).type(request.params.file.endsWith('.js') ? 'application/javascript' : request.params.file.endsWith('.css') ? 'text/css' : 'application/octet-stream').send(content);
   });
-  const login = (enrollment = false) => async (request: LoginRequest, reply: FastifyReply) => {
+  const login = (enrollment: boolean | 'invitation' = false) => async (request: LoginRequest, reply: FastifyReply) => {
     reply.headers(common);
-    if (!sameOrigin(request) || enrollment && request.headers.origin !== totp?.enrollmentOrigin) return reply.code(403).send({ code: 'ORIGIN_REQUIRED', message: '请从授权的公司后台页面继续。' });
-    if (!throttle.take(totp && !enrollment ? staffLoginIp(request) : request.ip)) return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
+    if (!sameOrigin(request) || enrollment && request.headers.origin !== (enrollment === 'invitation' ? totp?.invitationOrigin : totp?.enrollmentOrigin)) return reply.code(403).send({ code: 'ORIGIN_REQUIRED', message: '请从授权的公司后台页面继续。' });
+    if (!throttle.take(totp && enrollment !== true ? staffLoginIp(request) : request.ip)) return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
     const { username, password, code } = request.body ?? {};
     const denied = () => reply.code(401).send({ message: totp ? '操作员账号、凭证或动态验证码无效。' : '操作员账号或凭证无效。' });
     if (typeof username !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(username) || typeof password !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(password)) return denied();
@@ -130,10 +134,11 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     }
     const token = randomBytes(32).toString('base64url'); sessions.set(hash(token).toString('hex'), { operator, expiresAt: Date.now() + sessionDuration, factor });
     reply.header('Set-Cookie', `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800` + (totp || request.protocol === 'https' || request.headers.origin?.startsWith('https://') ? '; Secure' : ''));
-    return wrap({ userInfo: operatorUser(operator), features: backOfficeFeatures(agentsEnabled) });
+    return wrap({ userInfo: operatorUser(operator), features: features(operator) });
   };
   if (totp) {
     app.post('/api/v1/auth/totp/login', { bodyLimit: 2048 }, login());
+    if (totp.invitationOrigin) app.post('/api/v1/auth/totp/activate', { bodyLimit: 2048 }, login('invitation'));
     if (totp.enrollmentOrigin) app.post('/api/v1/auth/totp/enroll', { bodyLimit: 2048 }, login(true));
   } else {
     app.post('/api/v1/auth/login', { bodyLimit: 2048 }, login());
@@ -148,9 +153,10 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   app.get('/api/v1/auth/recovery-options', (_request, reply) => reply.headers(common).send(wrap({
     developerRecovery: 'authorized_server_administrator', managedCredentialFile: source.managed,
     companyAccountRecoveryUrl: recoveryUrl ?? null, ownerEmailRecovery,
+    staffInvitationAllowed: Boolean(totp?.invitationOrigin && new URL(totp.invitationOrigin).host === _request.headers.host),
     staffTotpRequired: Boolean(totp), staffTotpEnrollmentAllowed: Boolean(totp?.enrollmentOrigin && new URL(totp.enrollmentOrigin).host === _request.headers.host),
   })));
-  app.get('/api/v1/auth/me', { preHandler: guard }, request => wrap({ userInfo: operatorUser(caller(request)!), features: backOfficeFeatures(agentsEnabled) }));
+  app.get('/api/v1/auth/me', { preHandler: guard }, request => wrap({ userInfo: operatorUser(caller(request)!), features: features(caller(request)!) }));
   app.post('/api/v1/auth/logout', { preHandler: guard }, (request, reply) => {
     if (!sameOrigin(request)) return reply.code(403).send({ message: '来源校验失败。' });
     const cookie = sessionCookie(request);
@@ -173,7 +179,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     return execute(() => data.ledger(caller(request)!, Number(page), Number(pageSize), applicationCode), reply);
   });
   app.get('/api/v1/platform/agent/transactions', { preHandler: guard }, (request, reply) => execute(async () => ({ ...(await data.ledger(caller(request)!)), agent: { ...operatorUser(caller(request)!), userId: caller(request)!.id } }), reply));
-  registerAdministrationRoutes(app,db,source,{guard,caller,sameOrigin,headers:common});
+  registerAdministrationRoutes(app,db,source,{guard,caller,sameOrigin,headers:common,sessionFactor:r=>sessionFactors.get(r)},totp);
   registerBackOfficePricing(app,db,{guard,caller,sameOrigin,headers:common});
   app.post<{Body:Record<string,unknown>}>('/api/v1/platform/users',{preHandler:guard,bodyLimit:4096},(request,reply)=>{
     if(!sameOrigin(request))return reply.code(403).send({message:'来源校验失败。'});

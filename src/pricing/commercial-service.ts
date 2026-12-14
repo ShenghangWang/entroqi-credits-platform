@@ -41,6 +41,9 @@ export class CommercialService {
    await active(client,who);
    const existing=(await client.query<{snapshot:string|TrialSnapshot}>('select snapshot from commercial_trials where application=$1 and issuer=$2 and subject=$3 for update',[who.application,who.issuer,who.subject])).rows[0];
    if(existing)return {...json(existing.snapshot),replayed:true};
+   // A prior purchase (including a refunded bundle line) ends introductory eligibility for this app.
+   const paid=await client.query('select g.id from commercial_grants g join commercial_quotes q on q.id=g.quote_id where q.application=$1 and q.issuer=$2 and q.subject=$3 limit 1 for share',[who.application,who.issuer,who.subject]);
+   if(paid.rows.length)throw new ForbiddenError('The introductory trial is only available before the first purchase');
    const offer=await this.current(client,who,expectedPriceVersion);
    if(!offer.terms.trial.enabled)throw new ForbiddenError('This subscription has no free trial');
    const startedAt=this.now(),expiresAt=startedAt+offer.terms.trial.days*86400000;

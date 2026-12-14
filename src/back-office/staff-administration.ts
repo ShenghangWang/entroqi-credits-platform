@@ -1,4 +1,4 @@
-import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
+import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { atomicReplace, withLock } from './credential-maintenance.js';
 import { readPrivateFile, operatorFingerprint } from './operator-source.js';
 import { parseStaffDocument, serializeStaffDocument, type StaffDocument, type StaffAuditEvent } from './staff-document.js';
@@ -9,22 +9,84 @@ export function queueStaffAudit(document:StaffDocument,event:Omit<StaffAuditEven
  const pending=document.auditOutbox??=[];if(pending.length>=64)throw new Error('Staff audit outbox full; restore audit storage before changing security state');
  const row={id:randomUUID(),at:now,...event};pending.push(row);return row;
 }
-export interface CreateOwnerInput { idempotencyKey:string; username:string; displayName:string; newCredential:string; currentCredential:string; reason:string; confirmed:boolean }
-export async function createOwner(file:string,actor:PlatformOperator,input:CreateOwnerInput,reservedTokens:string[]=[]) {
- if(!input || !/^[a-f0-9-]{36}$/.test(input.idempotencyKey) || !/^[A-Za-z0-9_-]{3,64}$/.test(input.username) || typeof input.displayName!=='string' || !input.displayName.trim() || input.displayName.length>80 || [...input.displayName].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127) || !/^[A-Za-z0-9_-]{43,128}$/.test(input.newCredential) || typeof input.reason!=='string' || input.reason.trim().length<8 || input.reason.length>300 || [...input.reason].some(c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127) || input.confirmed!==true) throw new BadRequestError('填写独立账号、名称、强随机凭证、原因并确认最高权限。');
- return withLock(file,async()=>{
-  const document=parseStaffDocument(await readPrivateFile(file)),current=document.operators.find(row=>row.id===actor.id);
-  if(typeof input.currentCredential!=='string' || !current || (current.role??'developer')!=='developer' || operatorFingerprint(current)!==operatorFingerprint(actor) || !equalCredential(current.token,input.currentCredential))throw new ForbiddenError('仅公司所有者可操作，请重新验证当前凭证。');
-  const requestHash=createHash('sha256').update(JSON.stringify({username:input.username,displayName:input.displayName.trim(),credentialHash:createHash('sha256').update(input.newCredential).digest('hex'),reason:input.reason.trim()})).digest('hex');
-  const prior=document.ownerCreations?.find(row=>row.actorId===current.id && row.key===input.idempotencyKey);
-  if(prior){if(prior.requestHash!==requestHash)throw new ConflictError('重复请求与原操作不一致。');return {ownerId:prior.targetId,eventId:prior.eventId,replayed:true};}
-  if(document.operators.length>=16 || (document.ownerCreations?.length??0)>=16)throw new ConflictError('后台账号容量已满，请联系授权运维。');
-  if(document.operators.some(row=>row.id.toLowerCase()===input.username.toLowerCase() || equalCredential(row.token,input.newCredential)) || reservedTokens.some(token=>equalCredential(token,input.newCredential)))throw new ConflictError('账号已存在，或凭证必须与现有账号及服务凭证不同。');
-  const created:PlatformOperator={id:input.username,displayName:input.displayName.trim(),token:input.newCredential,role:'developer',applications:[...current.applications],...(current.pricingPermissions?{pricingPermissions:[...current.pricingPermissions]}:{})};
-  document.operators.push(created);
-  const event=queueStaffAudit(document,{actorId:current.id,action:'owner.created',targetId:created.id,reason:input.reason.trim(),details:{displayName:created.displayName,applications:created.applications,pricingPermissions:created.pricingPermissions??[]}});
-  (document.ownerCreations??=[]).push({key:input.idempotencyKey,actorId:current.id,requestHash,targetId:created.id,eventId:event.id});
-  // Authority and audit evidence commit together. The outbox survives DB outage.
-  await atomicReplace(file,serializeStaffDocument(document));return {ownerId:created.id,eventId:event.id,replayed:false};
- });
+
+import type { StaffTotp } from './staff-totp.js';
+import { DomainError } from '../domain/errors.js';
+
+export interface CreateOwnerInput {
+  idempotencyKey: string;
+  username: string;
+  displayName: string;
+  currentCredential: string;
+  code: string;
+  reason: string;
+  mode: 'create' | 'replace-reviewer' | 'reissue';
+  confirmed: boolean;
+}
+const clean = (s: string, min: number, max: number) =>
+  typeof s === 'string' && s.trim().length >= min && s.length <= max && ![...s].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127);
+
+export async function createOwner(file: string, actor: PlatformOperator, input: CreateOwnerInput,
+  proof: { totp: StaffTotp; factor: string }, reserved: string[] = []) {
+  if (!proof.totp.canInvite(actor)) throw new ForbiddenError('无权创建所有者。');
+  if (!input || !/^[a-f0-9-]{36}$/.test(input.idempotencyKey) || !/^[A-Za-z0-9_-]{3,64}$/.test(input.username) ||
+    !clean(input.displayName, 1, 80) || !clean(input.reason, 8, 300) || !['create','replace-reviewer','reissue'].includes(input.mode) ||
+    input.confirmed !== true || typeof input.currentCredential !== 'string' || !/^\d{6}$/.test(input.code)) {
+    throw new BadRequestError('请核对账号、姓名、验证码和操作原因，并确认授权。');
+  }
+  return withLock(file, async () => {
+    const doc = parseStaffDocument(await readPrivateFile(file));
+    const current = doc.operators.find(op => op.id === actor.id);
+    const active = doc.totpFactors?.find(f => f.operatorId === actor.id && f.enrollmentExpiresAt === null);
+    if (!current || !proof.totp.canInvite(current) || !active || active.encryptedSeed !== proof.factor ||
+        operatorFingerprint(current) !== operatorFingerprint(actor) || !equalCredential(current.token, input.currentCredential) ||
+        doc.ownerCreations?.some(row => row.targetId === actor.id)) {
+      throw new ForbiddenError('请使用原所有者的有效会话和凭证。');
+    }
+    const { username, mode, idempotencyKey } = input;
+    const displayName = input.displayName.trim(), reason = input.reason.trim();
+    if ([...doc.operators.map(op => op.token), ...reserved, input.code].some(secret => displayName.includes(secret) || reason.includes(secret) || username.includes(secret))) {
+      throw new BadRequestError('请勿在账号、姓名或记录中填写凭证或验证码。');
+    }
+    const requestHash = createHash('sha256').update(JSON.stringify({ username, displayName, reason, mode })).digest('hex');
+    const prior = doc.ownerCreations?.find(row => row.actorId === current.id && row.key === idempotencyKey);
+    if (prior) {
+      if (prior.requestHash !== requestHash) throw new ConflictError('重复请求与原操作不一致。');
+      return { ownerId: prior.targetId, eventId: prior.eventId, replayed: true as const };
+    }
+    const now = Date.now();
+    const target = doc.operators.find(op => op.id.toLowerCase() === username.toLowerCase());
+    const factor = doc.totpFactors?.find(f => f.operatorId === target?.id);
+    if (mode === 'create' ? target || doc.operators.length >= 16 :
+        !target || target.id !== username || target.id === current.id || (mode === 'replace-reviewer'
+          ? !target.readOnlyReviewer || !!factor || doc.ownerCreations?.some(row => row.targetId === username)
+          : !factor?.invited || !factor.enrollmentExpiresAt || factor.enrollmentExpiresAt > now ||
+            target.displayName !== displayName || !doc.ownerCreations?.some(row => row.targetId === username && row.actorId === current.id))) {
+      throw new ConflictError('账号已存在、名额已满或邀请状态已改变。请刷新核对。');
+    }
+    const checked = proof.totp.consume(doc, current, input.code, false, now);
+    if (checked.kind === 'limited') throw new DomainError('验证次数过多，请稍后重试。', 'limited');
+    if (checked.kind !== 'accepted') {
+      await atomicReplace(file, serializeStaffDocument(doc));
+      throw new ForbiddenError('请使用验证器中尚未使用的新验证码。');
+    }
+    const credential = randomBytes(32).toString('base64url');
+    if ([...reserved, ...doc.operators.map(op => op.token)].some(token => equalCredential(token, credential))) {
+      throw new ConflictError('无法签发独立凭证，请重试。');
+    }
+    const created: PlatformOperator = { id: username, displayName, token: credential, role: 'developer',
+      applications: [...current.applications], ...(current.pricingPermissions ? { pricingPermissions: [...current.pricingPermissions] } : {}) };
+    if (target) doc.operators[doc.operators.indexOf(target)] = created;
+    else doc.operators.push(created);
+    const invitation = await proof.totp.issueInvitation(doc, username, now);
+    const event = queueStaffAudit(doc, { actorId: current.id,
+      action: mode === 'reissue' ? 'owner.invitation_reissued' : 'owner.created', targetId: username, reason,
+      details: { displayName, applications: created.applications, pricingPermissions: created.pricingPermissions ?? [],
+        previousStatus: mode, status: 'pending' } }, now);
+    // Keep one authority receipt per owner. The complete event history remains in the audit log.
+    doc.ownerCreations = (doc.ownerCreations ?? []).filter(receipt => receipt.targetId !== username);
+    doc.ownerCreations.push({ key: idempotencyKey, actorId: current.id, requestHash, targetId: username, eventId: event.id });
+    await atomicReplace(file, serializeStaffDocument(doc));
+    return { ownerId: username, eventId: event.id, replayed: false as const, credential, ...invitation };
+  }, 2000);
 }
