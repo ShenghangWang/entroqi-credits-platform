@@ -32,7 +32,7 @@ Keep source repositories separate. Install the tested simulation classroom relea
 5. After verified login, same-origin POST `/api/billing/customer` with an empty body returns zero balance on first access. Anonymous access must fail; identity fields in a body must fail; repeated access must retain the same wallet. Stop Credits and verify local simulation/export still works. Verify port 3100 and database ports are unreachable externally.
 6. Back up MySQL separately from simulation SQLite/control files. For example use mysqldump with `--single-transaction --routines --triggers`, protected credentials and encrypted backups; rehearse a restore to an isolated database and verify mappings/balances. Do not use db:rollback: it drops tables. Application rollback must retain the additive schema and financial data.
 
-Only health, readiness and `/v1/customer` are mounted by the standalone server. Legacy route builders remain source-compatible for future reviewed adapters but are not reachable through this entry point. No payments, callbacks, spending, commissions or public billing UI are enabled. Managed onboarding means an authorized product backend provisions after its own staff/agent authorization; this service does not contain a three-tier account-management UI or role engine. Existing agent/account core is preserved for that future adapter.
+The private server also mounts the configured company, subscription, catalog and staff services. Without explicit Alipay configuration, the order endpoint and callback listener remain absent. For a restricted installation follow the [checkout selection procedure](first-web-release-readiness.md#restricted-website-payment). Keep legacy payment and commission routes unmounted. Managed onboarding means an authorized product backend provisions after its own staff/agent authorization; this service does not contain a three-tier account-management UI or role engine. Existing agent/account core is preserved for that future adapter.
 
 One main branch contains reusable core and policy configuration. Original source: commit 306fbf3d41b863e3baa07bd54c99c2abba2d78db; car-sales source bc8b8d78c8c930b09d2826db7302b64b7801f919, subtree 726a23f9a05ec2c63f40a4a482a28916d310b7ec. No source-company customer data or merchant configuration imported.
 
@@ -86,6 +86,15 @@ Unified Credits CI builds the original Vue console and runs `verify:pricing-ui -
 Keep the staff upstream bound to loopback. The dedicated proxy overwrites `X-Entroqi-Staff-Client-IP` with the connecting client's address for the login route. The service accepts that header for login only from a loopback peer. The private SSH enrollment origin remains available through the encrypted tunnel. Its endpoint uses the socket peer limit and the same durable per-account code limit.
 
 ## Current subscription storage and rollback
+
+Migration `000018_alipay_subscription_orders` adds the order table. Use the full schema from the selected migration level. The disposable migration-18 database contained 40 tables. The single-purchase reservation and idempotency records in `pricing_actions` must survive alongside `alipay_subscription_orders`, accepted quotes, payment events, grants, subscription terms, pricing versions and receipts.
+
+1. Stop new orders and quiesce payment writers before a snapshot or rollback. Keep the original database intact. Preserve pending notifications for retry and reconcile unresolved orders against the merchant service.
+2. Encrypt the consistent dump. Keep the recovery key separate. Verify its digest and decrypt into an isolated schema. Compare the exact table inventory and per-table checksums with the stopped source.
+3. Inspect the existing order, receipt, entitlement and any refund. Verify that a consumed approval cannot be reused and old application versions cannot accept new quotes. An older reader can use the retained additive schema with checkout disconnected.
+4. If a backup may predate the last acceptance or payment, keep admission closed until the provider history and current financial records reconcile. Never recreate an approval from missing rows. Only resume recovery for the same order with a matching merchant configuration.
+
+A disposable encrypted restore and a package rollback with checkout disabled retained the consumed reservation and one refunded receipt. This exercise used local test data and makes no observation about a live merchant or payout.
 
 Migration000015 creates `commercial_subscription_terms`: grant, app, issuer/subject, price revision, exact minor-unit amount/currency,1/3/12/24interval, UTC period bounds and calendar anchor. Include it with all commercial/catalog/identity/ledger tables in backups. Migration000016 additively expands `pricing_products.billing_type` to include `subscription`; do not rewrite old published payloads. Retain additive schemas and contracts on application rollback; never use destructive down migration on a live financial database.
 
