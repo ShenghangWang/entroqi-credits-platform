@@ -28,13 +28,18 @@ try{
   await program.register({subject:'referrer',source:null,code,joinedAt:Date.now()});
   const panel=page.locator('section.referrals'),controls=panel.locator('.referral-controls');
   await controls.locator('summary').click();
-  const reason=controls.getByLabel('变更依据'),toggle=controls.getByRole('switch',{name:'推荐码 '+code+' 受邀人佣金'});
+  const reason=controls.getByLabel('变更依据');
+  // A different customer's switch can already be on while the reviewed row reloads.
+  const codeSwitch=(customer,setting,checked)=>controls.getByRole('switch',{
+    name:'推荐码 '+customer+' '+setting,exact:true,checked,
+  });
+  const toggle=codeSwitch(code,'受邀人佣金');
   await reason.fill('Isolated code control');
   await toggle.click();
   assert.equal(await toggle.getAttribute('aria-checked'),'false');
   await controls.getByRole('button',{name:'确认此码设置'}).click();
   await controls.getByText(/该推荐码的设置已保存/).waitFor();
-  await controls.locator('button[aria-checked=true]').waitFor();
+  await codeSwitch(code,'受邀人佣金',true).waitFor();
   await program.register({subject:'invited',code:second,source:code,joinedAt:Date.now()});
   assert.equal((await program.profile('invited')).commissionBps,2000);
   await reason.fill('Reset future signups');
@@ -55,16 +60,26 @@ try{
   await controls.getByRole('button',{name:'确认解除关系'}).click();
   await controls.getByText(/关系已解除/).waitFor();
   assert.equal((await program.profile('invited')).commissionBps,2000);
-  const own=controls.getByRole('switch',{name:'推荐码 '+code+' 本人佣金资格'});
+  const own=codeSwitch(code,'本人佣金资格');
+  await codeSwitch(second,'本人佣金资格',true).waitFor();
   await reason.fill('Individual override only');
   await own.click();
   assert.equal(await own.getAttribute('aria-checked'),'false');
   await controls.getByRole('button',{name:'确认本人资格'}).click();
   await controls.getByText(/本人佣金资格已保存/).waitFor();
-  await controls.locator('button[aria-checked=true]').waitFor();
+  await codeSwitch(code,'本人佣金资格',true).waitFor();
   assert.equal(await own.getAttribute('aria-checked'),'true');
   assert.equal(await toggle.getAttribute('aria-checked'),'false');
   assert.equal((await program.profile('referrer')).commissionBps,2000);
+  await reason.fill('Reverse personal eligibility only');
+  await own.click();
+  assert.equal(await own.getAttribute('aria-checked'),'true');
+  await controls.getByRole('button',{name:'确认本人资格'}).click();
+  await codeSwitch(code,'本人佣金资格',false).waitFor();
+  assert.equal(await toggle.getAttribute('aria-checked'),'false');
+  assert.equal((await program.profile('referrer')).commissionBps,0);
+  assert.equal((await program.profile('invited')).commissionBps,2000);
+  await codeSwitch(second,'本人佣金资格',true).waitFor();
   await controls.locator('summary').click();
   await panel.getByText(/佣金安全期 · 当前/).click();
   await panel.getByLabel('安全期（天）').fill('14');
@@ -83,7 +98,7 @@ try{
   await panel.getByText(/已更新至 17.50%/).waitFor();
   assert.equal((await program.profile('invited')).commissionBps,1750);
   delete process.env.CREDITS_MEMBER_COMMISSION_REVIEW;
-  checks.push('Code review, master reset both ways, original signup qualification preserved, unlink and individual rate.');
+  checks.push('Personal eligibility on and off, independent code and master settings, existing invitee preserved, unlink and individual rate.');
  }
  const offers=async()=>{const r=await fetch(origin+'/v1/offers/'+encodeURIComponent(base),{headers:{authorization:'Bearer '+services[0].token}});assert.equal(r.status,200);return r.json()};
  const pick=async label=>{await page.locator('.plan-choice').filter({has:page.getByText(label,{exact:true})}).click()};
