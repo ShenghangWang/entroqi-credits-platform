@@ -7,7 +7,7 @@ import {requestHash} from '../http/request-hash.js';
 import {PricingCatalog,type DraftPrice} from './catalog.js';
 import {SubscriptionCatalog} from './subscription-catalog.js';
 import {planDefinition} from './subscription-terms.js';
-import {CommercialService,VerifiedSettlementWriter,active,claimVerifiedPayment,type CommercialPrincipal,type QuoteSnapshot,type VerifiedSettlement} from './commercial-service.js';
+import {CommercialService,VerifiedSettlementWriter,productQuote,active,claimVerifiedPayment,type CommercialPrincipal,type QuoteSnapshot,type VerifiedSettlement} from './commercial-service.js';
 import {discountedLineEligible,selection,bundleKey,allocateDiscount,decode,action,finish,type BundleRule} from './bundle-rules.js';
 export interface BundleSelection {applications:string[];intervalMonths:number}
 export class BundleService {
@@ -68,7 +68,7 @@ export class BundleService {
     await c.query('update commercial_quotes set snapshot=$1,expires_at=$2 where id=$3',[line,line.expiresAt,line.quoteId]);
     await finish(c,'quote-'+line.application,keys[i]!,line);
    }
-   const snapshot={...reviewed,...(incentive?{referral:incentive.referral,amountMinor:incentive.allocation.amountMinor,discountMinor:String(BigInt(reviewed.discountMinor)+BigInt(incentive.referral.discountMinor))}:{}),quoteId:id,issuer:COMPANY_ISSUER,subject:who.subject,createdAt:at,expiresAt:Math.min(at+900000,reviewed.validUntil),periodStart:lines[0]!.periodStart,periodEnd:lines[0]!.periodEnd,lines};
+   const snapshot={...reviewed,...(incentive?{referral:incentive.referral,amountMinor:incentive.allocation.amountMinor,discountMinor:String(BigInt(reviewed.discountMinor)+BigInt(incentive.referral.discountMinor))}:{}),quoteId:id,issuer:COMPANY_ISSUER,subject:who.subject,createdAt:at,expiresAt:Math.min(at+900000,reviewed.validUntil),periodStart:lines[0]!.periodStart,periodEnd:lines[0]!.periodEnd,lines:lines.map(productQuote)};
    await c.query('insert into bundle_quotes(id,issuer,subject,snapshot,expires_at) values($1,$2,$3,$4,$5)',[id,who.issuer,who.subject,snapshot,snapshot.expiresAt]);
    for(const line of lines)await c.query('insert into bundle_quote_items(bundle_quote_id,application,quote_id,list_amount_minor,discount_minor,amount_minor) values($1,$2,$3,$4,$5,$6)',[id,line.application,line.quoteId,line.listAmountMinor,line.discountMinor,line.amountMinor]);
    await finish(c,actor,key,snapshot);return snapshot;

@@ -54,6 +54,14 @@ Before a paid API is introduced, derive app/payer from the authenticated scope; 
 
 Delivery remains the [B01–B07 commercial queue](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/commercial/billing-delivery.md), with the existing [B03/B05 hardening spec](tasks/B03-B05-lifecycle-financial-hardening.md). Catalog/payment/refund/entitlement/storage/worker/provider/race/restore gates are still open. Free local Simulation work must remain available through billing outages.
 
+## Effective pricing revisions
+
+A draft has no customer effect. Publish a new price or bundle revision for new quotes, including manual renewals. Require another review if a selection is stale. Never reprice a still-valid accepted quote, a prepaid period, a started trial or an earlier grant. A payment must fall within the accepted interval. A late callback for that payment uses the original terms. A retry replays the original result without extending validity.
+
+Use the trusted signup time for each referral discount month, even if delivery is delayed. New sales use the direct referrer’s effective individual rate or its eligible default and the current hold. Persist those terms at acceptance. Verified payment posts once. A refund reverses the recorded amount. Preserve existing relationship, eligibility, margin, closure and finality checks.
+
+Bind each new single and bundle line to the specific product usage policy revision at acceptance, including the default revision. Apply it for the whole purchased period. A later change at the same time must never change the allowance of an accepted quote. Keep the timestamp lookup for earlier snapshots without a revision. An unknown explicit revision requires reconciliation. Complimentary terms are fixed on grant.
+
 ## Staff pricing history
 
 `GET /api/v1/platform/pricing/products` returns every authorized product with its four periods in display order, including unpublished revisions. The endpoint can read products concurrently. Within each product, read one period at a time so that two simultaneous full-catalog requests fit a two-connection pool with eight queued operations. Keep the existing authorization, bounded queue and complete response on success. Never present a failed read as an empty price history.

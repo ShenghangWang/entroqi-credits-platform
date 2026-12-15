@@ -71,6 +71,7 @@ onMounted(reload)
           <button type="button" role="switch" :aria-checked="a.enabled" @click="review((a.enabled?'关闭':'开启')+a.id+' 的赠送权限',{kind:'delegate',admin:a.id,enabled:!a.enabled,revision:a.revision})">{{a.enabled?'关闭赠送权限':'开启赠送权限'}}</button>
         </p>
         <h4>新订阅的每月用量预算</h4>
+        <p>确认后，用量和存储规则只影响新报价和新赠送。已确认的报价、已付周期和已赠送的月份保留原规则，结余额度不变。</p>
         <p>每额度最多承担 ¥0.01 成本。取月上限、扣佣后实收比例和成本审核余量的最低值。额度结转，失效期间冻结。调整不会启动外部服务。</p>
         <form @submit.prevent="review('付费月上限 '+limits.monthly+'，实收占比 '+limits.shareBps/100+'%，赠送月额度 '+limits.demo+'，含存储 '+limits.storageMiB+' MiB，超出每 GiB 每 720 小时 '+limits.storageRate+' 额度',{kind:'limits',limits:{...limits}})">
           <label>付费月上限<input v-model.number="limits.monthly" type="number" min="0" max="100000" required/></label>

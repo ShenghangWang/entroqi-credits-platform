@@ -115,7 +115,9 @@ onMounted(reload)
       <p v-if="bps===null" role="alert">请填写 0 至 99 的百分比，最多两位小数。</p>
       <p v-else class="example">以 ¥49.00 为例，<template v-if="commission">每笔实付预计计提 {{money(example)}} 佣金。</template>
         <template v-else>减免 {{money(example)}}，应付 {{money(4900n-example)}}。</template></p>
-      <p v-if="commission">参考比例为 20%。按直接推荐用户的每笔已核实付款计提，含续费，退款冲回。此处不转账。禁止向影响采购的人员支付佣金，也不得利用师生关系推广获利。</p>
+      <p v-if="commission">确认后，直接受邀人新购或手动续订时的新报价采用新比例。已确认的报价和已计提的佣金保持原比例。仅按核实后的实付金额计提，退款按原金额冲回。</p>
+      <p v-else>确认后，按受邀人的注册时间确定减免比例。已获得的优惠月保留原比例，即使尚未使用。</p>
+      <p v-if="commission">此处不转账。禁止向影响采购的人员支付佣金，也不得利用师生关系推广获利。</p>
       <p v-if="commission&&scope!=='member-rate'">仅调整该用户自己的直接推荐佣金，不改变新用户的资格。</p>
       <label>调整原因<input v-model="reason" minlength="5" maxlength="400" placeholder="记录调整依据，请勿填写个人联系方式" required/></label>
       <label class="confirm"><input v-model="confirmed" type="checkbox" required/>{{commission?'已核对推广资格、披露和利益冲突，并确认新费率。':'已核对成本和优惠比例，确认对新注册生效。'}}</label>

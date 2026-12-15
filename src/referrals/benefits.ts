@@ -13,6 +13,7 @@ import type {DraftPrice} from '../pricing/catalog.js';
 import {calculateCostScenario} from '../pricing/cost-calculator.js';
 
 export type Limits={monthly:number;shareBps:number;demo:number;storageMiB:number;storageRate:number};
+// Revision zero is historical. Publish later defaults as new product revisions.
 const defaults:Limits={monthly:100,shareBps:500,demo:0,storageMiB:0,storageRate:0};
 type Command={application:string;reason:string;idempotencyKey:string}&(
   {kind:'delegate';admin:string;enabled:boolean;revision:number}|
@@ -123,10 +124,28 @@ export class Benefits {
 }
 
 // Immutable paid term. A credit budgets at most one fen and cannot be cashed out.
+// Freeze the append-only revision while the quote transaction holds its shared lock.
+// Two decisions may have the same millisecond timestamp, even in commit order.
+export async function usagePolicyRevision(c:DatabaseClient,application:string){
+  return (await control(c,policy(application),defaults)).revision;
+}
+
+async function acceptedLimits(c:DatabaseClient,q:QuoteSnapshot):Promise<Limits>{
+  const revision=q.usagePolicyRevision;
+  if(revision===undefined)return (await control(c,policy(q.application),defaults,q.createdAt)).value;
+  if(revision===0)return defaults;
+  if(!valid(revision,2147483647))throw new ConflictError('Invalid usage policy revision');
+  const row=(await c.query<{payload:Limits|string}>(
+    'select payload from benefit_controls where scope_key=$1 and revision=$2 for share',
+    [policy(q.application),revision])).rows[0];
+  if(!row)throw new ConflictError('Accepted usage policy needs reconciliation');
+  return decode(row.payload);
+}
+
 export async function recordBudget(c:DatabaseClient,q:QuoteSnapshot,id:string,status:string,existing:boolean){
   if(status==='refunded'){await c.query('update benefit_terms set revoked=1 where id=$1',[id]);return}
   if(existing||q.terms.schemaVersion!==2)return;
-  const limits=(await control(c,policy(q.application),defaults,q.createdAt)).value;
+  const limits=await acceptedLimits(c,q);
   const row=(await c.query<{payload:DraftPrice|string}>('select payload from pricing_versions where id=$1',[q.priceVersionId])).rows[0];
   const commission=(await c.query<{commission_bps:number}>('select commission_bps from referral_quotes where quote_id=$1',[q.bundleQuoteId??q.quoteId])).rows[0];
   const months=q.terms.intervalMonths;

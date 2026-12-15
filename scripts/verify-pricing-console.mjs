@@ -27,6 +27,7 @@ try{
   const program=new ReferralProgram(db),code='90ABCDEF01234567',second='90ABCDEF01234568';
   await program.register({subject:'referrer',source:null,code,joinedAt:Date.now()});
   const panel=page.locator('section.referrals'),controls=panel.locator('.referral-controls');
+  await panel.getByText(/已获得的优惠月保留原比例/).waitFor();
   await controls.locator('summary').click();
   const reason=controls.getByLabel('变更依据');
   // A different customer's switch can already be on while the reviewed row reloads.
@@ -91,6 +92,7 @@ try{
   assert.doesNotMatch(await panel.innerText(),/代理|代理商/);
   await panel.getByRole('button',{name:'刷新规则'}).click();
   await panel.getByLabel('调整对象').selectOption('member-'+second);
+  await panel.getByText(/已计提的佣金保持原比例/).waitFor();
   await panel.getByLabel('个人佣金比例（%）').fill('17.5');
   await panel.getByLabel('调整原因').fill('Direct sales fixture');
   await panel.getByRole('checkbox',{name:/已核对推广资格/}).check();
@@ -115,7 +117,7 @@ try{
     await page.waitForFunction(()=>document.querySelector('.results')?.textContent.includes('66.00')&&document.querySelector('.results')?.textContent.includes('610.00'));
     await page.getByLabel('成本来源、日期、币种及判断依据',{exact:true}).fill('Explicit synthetic fixture full-period costs, FX, support and compute.');await page.getByRole('button',{name:'仅保存草稿',exact:true}).click();await page.getByText('草稿已保存，尚未生效。需要确认发布。',{exact:true}).waitFor();assert.equal((await offers()).plans.length,0);checks.push('Original server calculator retains exact CNY66 contribution/CNY610 profit with FX/AI/itemized costs; saving a draft does not publish.');
    }else{await page.getByLabel('每个收费单位支持分钟数',{exact:true}).fill('1');await page.getByLabel('支持人力小时成本（元）',{exact:true}).fill('60');await page.getByLabel('成本来源、日期、币种及判断依据',{exact:true}).fill('Explicit fixture costs covering the full selected subscription period.');}
-   await page.getByRole('button',{name:'审核并发布价格',exact:true}).click();await page.getByRole('dialog',{name:'确认发布方案',exact:true}).waitFor();assert.equal((await offers()).plans.length,periods.indexOf(p));await confirm();
+   await page.getByRole('button',{name:'审核并发布价格',exact:true}).click();await page.getByRole('dialog',{name:'确认发布方案',exact:true}).getByText(/已付周期不补差价/).waitFor();assert.equal((await offers()).plans.length,periods.indexOf(p));await confirm();
   }else{const {draft,head}=await createAPI(p);assert.equal((await offers()).plans.length,periods.indexOf(p));await call('/products/'+encodeURIComponent(base)+'/publish',{intervalMonths:p.months,priceVersionId:draft.priceVersionId,expectedPublishedId:head,note:'Explicit browser API confirmation',idempotencyKey:randomUUID()});}
  }
  let list=await offers();assert.deepEqual(list.plans.map(p=>p.terms.intervalMonths),[1,3,12,24]);assert.deepEqual(list.plans.map(p=>p.amountMinor),['10000','25900','89900','149900']);assert.ok(!JSON.stringify(list).includes('licensedVersion'));checks.push('Four independent prices only become visible after explicit confirmation/publication.');
@@ -158,6 +160,7 @@ try{
   await panel.getByText('复核组合发布',{exact:true}).click();
   const confirmBundle=page.getByRole('dialog',{name:'确认发布组合优惠'});
   await confirmBundle.getByText(/组合总价 ¥138.00/).waitFor();
+  await confirmBundle.getByText(/已付周期保留原优惠/).waitFor();
   await confirmBundle.getByLabel('组合发布原因').fill('Isolated pricing review');
   await confirmBundle.getByRole('checkbox').check();
   await confirmBundle.getByRole('button',{name:'确认发布组合优惠',exact:true}).click();

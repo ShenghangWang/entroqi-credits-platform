@@ -496,6 +496,94 @@ it('requires scoped admin delegation, appends calendar grants without money and 
     now=end;expect((await service().access(who,'v1')).entitled).toBe(false);
   }finally{await app.close()}
 });
+it('pins usage limits when a price or budget changes in the same millisecond as acceptance',async()=>{
+  const buyer=(await customer())(),benefits=new Benefits(db,()=>now);
+  const configure=(revision:number,monthly:number)=>benefits.change(owner,[owner],{
+    kind:'limits',application:buyer.application,revision,idempotencyKey:randomUUID(),reason:'Fixture usage policy change',
+    limits:{monthly,shareBps:500,demo:0,storageMiB:monthly*2,storageRate:monthly*3}
+  });
+  await configure(0,24);
+  const first=await publish(0,1,'49.00'),key=randomUUID();
+  const original=await service().quote(buyer,'current',first.id,key);
+  await configure(1,12); // No clock advance. The accepted quote must retain revision one.
+  const next=await publish(0,1,'59.00');
+  expect(await service().quote(buyer,'current',first.id,key)).toEqual(original);
+  await expect(service().quote(buyer,'current',first.id,randomUUID())).rejects.toThrow(/changed/);
+  const proof=payment(original);
+  now=original.expiresAt+1; // provider confirms on time, callback arrives late
+  await writer().apply(proof);
+  expect(await balance(db,buyer.subject,buyer.application,now)).toMatchObject({monthly:24,storageMiB:48,storageRate:72});
+  const renewal=await service().quote(buyer,'current',next.id,randomUUID());
+  expect(renewal).toMatchObject({amountMinor:'5900',periodStart:original.periodEnd});
+  await writer().apply(payment(renewal));
+  expect((await service().access(buyer,'current')).grant).toMatchObject({priceVersionId:first.id,periodEnd:original.periodEnd});
+  expect((await db.query('select cast(amount_minor as char) price,interval_months months from commercial_subscription_terms order by period_start')).rows)
+    .toEqual([{price:'4900',months:1},{price:'5900',months:1}]);
+  expect(await balance(db,buyer.subject,buyer.application,renewal.periodStart!)).toMatchObject({monthly:12,storageMiB:24,storageRate:36,remaining:36});
+});
+
+it('preserves each accepted bundle line and the default usage policy through a later rule and first budget',async()=>{
+  const who=await setup(),key=randomUUID();
+  await publishRule();
+  const preview=await bundle().preview(selected());
+  const old=await bundle().quote(who(),selected(),preview.fingerprint,key);
+  const benefits=new Benefits(db,()=>now);
+  await benefits.change(owner,[owner],{kind:'limits',application:who().application,revision:0,idempotencyKey:randomUUID(),
+    reason:'First product budget after acceptance',limits:{monthly:17,shareBps:500,demo:0,storageMiB:55,storageRate:15}});
+  await publishRule(rule({discountBps:1500}));
+  expect(await bundle().quote(who(),selected(),preview.fingerprint,key)).toEqual(old);
+  await expect(bundle().quote(who(),selected(),preview.fingerprint,randomUUID())).rejects.toThrow(/changed/);
+  await bundleWriter().apply(bundlePayment(old));
+  expect(old.amountMinor).toBe('18000');
+  expect(JSON.stringify(old)).not.toContain('usagePolicyRevision');
+  expect(await balance(db,who().subject,who().application,now)).toMatchObject({monthly:100,storageMiB:0});
+  const current=await bundle().preview(selected());
+  const next=await bundle().quote(who(),selected(),current.fingerprint,randomUUID());
+  expect(next).toMatchObject({amountMinor:'17000',periodStart:old.periodEnd});
+  await bundleWriter().apply(bundlePayment(next));
+  expect(await balance(db,who().subject,who().application,Number(old.periodEnd))).toMatchObject({monthly:17,storageMiB:55});
+  expect((await balance(db,who(1).subject,who(1).application,Number(old.periodEnd))).monthly).toBe(100);
+});
+
+it('retains the old quote format and rejects missing explicit budget revisions without a partial grant',async()=>{
+  const buyer=(await customer())(),price=await publish(0,1,'49.00'),benefits=new Benefits(db,()=>now);
+  const earlier=await service().quote(buyer,'current',price.id,randomUUID());
+  // Emulate a persisted quote from before policy revision pinning, on this disposable schema only.
+  await db.query("update commercial_quotes set snapshot=json_remove(snapshot,'$.usagePolicyRevision') where id=$1",[earlier.quoteId]);
+  now+=10;
+  await benefits.change(owner,[owner],{kind:'limits',application:buyer.application,revision:0,idempotencyKey:randomUUID(),
+    reason:'Change after legacy quote',limits:{monthly:12,shareBps:500,demo:0,storageMiB:12,storageRate:12}});
+  await writer().apply(payment(earlier));
+  expect((await balance(db,buyer.subject,buyer.application,now)).monthly).toBe(100);
+  const renewal=await service().quote(buyer,'current',price.id,randomUUID());
+  await db.query("update commercial_quotes set snapshot=json_set(snapshot,'$.usagePolicyRevision',999) where id=$1",[renewal.quoteId]);
+  await expect(writer().apply(payment(renewal))).rejects.toThrow(/reconciliation/);
+  expect((await db.query('select id from commercial_grants')).rows).toHaveLength(1);
+  expect((await db.query('select id from benefit_terms')).rows).toHaveLength(1);
+});
+
+it('uses signup time for delayed referral months and quote time for revised direct commission and refunds',()=>reviewedFixture(async()=>{
+  const p=program(),ref=await eligibleReferrer(),early=signUp(ref.code);
+  now+=10;
+  await p.update(owner.id,setting('discount',1000));
+  await p.register(early); // durable registration reached Credits after the rate edit
+  const late=signUp(ref.code);
+  await p.register(late);
+  expect(await p.profile(ref.subject)).toMatchObject({available:2,nextBps:3000,discountBps:1000});
+  const buyer=(await customer(early.subject))(),price=await publish(0,1,'49.00');
+  const key=randomUUID(),first=await service().quote(buyer,'current',price.id,key);
+  await p.update(owner.id,setting('member-rate',1500));
+  const proof=payment(first);
+  await writer().apply(proof);await writer().apply({...proof,eventId:randomUUID()});
+  expect((await p.profile(ref.subject)).commissionMinor).toBe('980');
+  const renewal=await service().quote(buyer,'current',price.id,randomUUID());
+  await writer().apply(payment(renewal));
+  expect((await p.profile(ref.subject)).commissionMinor).toBe('1715');
+  await p.update(owner.id,setting('member-rate',1000,1));
+  await writer().apply({...proof,eventId:randomUUID(),state:'refunded'});
+  expect((await p.profile(ref.subject)).commissionMinor).toBe('735');
+}));
+
 it('budgets in subscription months, locks pending usage, freezes at lapse and reverses refunded units',async()=>{
   const who=await customer(),app=who(),ref=signUp(null,app.subject);await program().register(ref);
   const read=()=>balance(db,app.subject,app.application,now);

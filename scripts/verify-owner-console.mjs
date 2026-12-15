@@ -51,6 +51,7 @@ try{
  await program.register(member);
  await page.getByText('赠送订阅与用量管理',{exact:true}).click();
  const gifts=page.locator('details.benefits');
+ await gifts.getByText(/用量和存储规则只影响新报价和新赠送/).waitFor();
  await gifts.getByLabel('操作依据').fill('Synthetic demonstration grant');
  await gifts.getByLabel('用户推荐码').fill(member.code);
  await gifts.getByLabel('赠送月数').fill('2');

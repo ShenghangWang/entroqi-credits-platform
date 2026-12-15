@@ -253,6 +253,7 @@ it('admits one pinned first purchase across racing requests and restarts, then r
       expect(race.map(r=>r.statusCode).sort()).toEqual([200,409,409,409,409]);
       const winner=keys[race.findIndex(r=>r.statusCode===200)]!;
       const retry=await quote(winner);
+      expect(retry.json()).not.toHaveProperty('usagePolicyRevision');
       expect(retry.json()).toMatchObject({quoteId:pin.quoteId,amountMinor:'4900',priceVersionId:price,application:'simulation'});
       expect((await db.query('select id from commercial_quotes where subject=$1',[buyer.subject])).rows).toHaveLength(1);
       await expect(make({...approval,quoteId:randomUUID()}).restriction!.accept(buyer,'v1',price,randomUUID()))

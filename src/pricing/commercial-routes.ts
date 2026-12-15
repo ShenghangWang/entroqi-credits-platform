@@ -5,7 +5,7 @@ import type { Database } from '../db/pool.js';
 import type { ServiceCredential } from '../private-api.js';
 import { createHash,timingSafeEqual } from 'node:crypto';
 import { DomainError } from '../domain/errors.js';
-import { CommercialService } from './commercial-service.js';
+import { CommercialService, productQuote } from './commercial-service.js';
 const digest=(text:string)=>createHash('sha256').update(text).digest();
 export function registerCommercialRoutes(app:FastifyInstance,db:Database,credentials:ServiceCredential[],restriction?:RestrictedPurchase){
   const commercial=new CommercialService(db);
@@ -26,10 +26,10 @@ export function registerCommercialRoutes(app:FastifyInstance,db:Database,credent
       if (action === 'status') return await commercial.access(who, version);
       if (restriction) {
         if (action !== 'quote' || !client.permissions.includes('checkout')) return reply.code(403).send({error:'forbidden'});
-        return await restriction.accept(who, version, expectedPriceVersionId!, idempotencyKey!);
+        return productQuote(await restriction.accept(who, version, expectedPriceVersionId!, idempotencyKey!));
       }
       return action === 'trial' ? await commercial.startTrial(who,version,expectedPriceVersionId!)
-        : await commercial.quote(who,version,expectedPriceVersionId!,idempotencyKey!);
+        : productQuote(await commercial.quote(who,version,expectedPriceVersionId!,idempotencyKey!));
     }
     catch(error){if(error instanceof DomainError)return reply.code(({bad_request:400,forbidden:403,not_found:404,conflict:409} as Record<string,number>)[error.code]??400).send({error:error.code,message:error.message});return reply.code(503).send({error:'commercial_unavailable'});}
   });

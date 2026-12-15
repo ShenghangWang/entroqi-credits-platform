@@ -1,4 +1,4 @@
-import { giftTerm,recordBudget } from '../referrals/benefits.js';
+import { giftTerm,recordBudget,usagePolicyRevision } from '../referrals/benefits.js';
 import { applyReferrals, postReferrals } from '../referrals/settlement.js';
 import { createHash,randomUUID } from 'node:crypto';
 import type { Database, DatabaseClient } from '../db/pool.js';
@@ -14,7 +14,14 @@ export interface QuoteSnapshot extends Record<string,unknown> {
  quoteId:string; application:string; issuer:string; subject:string; productCode:string; priceVersionId:string;
  amountMinor:string; currency:'CNY'; label:string; terms:OfferTerms; requestedVersion:string;
  createdAt:number; expiresAt:number; checkoutAvailable:false;
+ usagePolicyRevision?:number;
  planCode?:string; periodStart?:number|null; periodEnd?:number|null; calendarAnchorDay?:number; bundleQuoteId?:string;
+}
+// Product integrations use strict receipt schemas. Keep internal funding metadata private.
+export function productQuote(snapshot:QuoteSnapshot){
+ const receipt={...snapshot};
+ delete receipt.usagePolicyRevision;
+ return receipt;
 }
 export interface TrialSnapshot extends Record<string,unknown>{application:string;priceVersionId:string;version:string;startedAt:number;expiresAt:number;terms:OfferTerms}
 interface GrantSnapshot extends QuoteSnapshot {grantId:string;paidAt:number;periodStart:number|null;periodEnd:number|null}
@@ -79,7 +86,8 @@ export class CommercialService {
    const periodStart=Math.max(this.now(),Number(paid?.period_end??0),old?.periodEnd??0,gift?.periodEnd??0);
    const calendarAnchorDay=gift?.periodEnd===periodStart?gift.anchor:paid&&periodStart===Number(paid.period_end)?Number(paid.calendar_anchor_day):old&&periodStart===old.periodEnd?new Date(old.periodStart!).getUTCDate():new Date(periodStart).getUTCDate();
    const periodEnd=calendarPeriodEnd(periodStart,offer.terms.intervalMonths,calendarAnchorDay);
-   const snapshot:QuoteSnapshot={quoteId:reservedQuoteId ?? randomUUID(),...(bundle?{bundleQuoteId:bundle.id}:{}),...who,productCode:offer.base,planCode:offer.productCode,priceVersionId:offer.priceVersionId,amountMinor:offer.amountMinor,currency:'CNY',label:offer.label,terms:offer.terms,requestedVersion,createdAt:this.now(),expiresAt:Math.min(this.now()+900000,offer.validUntil),periodStart,periodEnd,calendarAnchorDay,checkoutAvailable:false};
+   const revision=await usagePolicyRevision(client,who.application);
+   const snapshot:QuoteSnapshot={usagePolicyRevision:revision,quoteId:reservedQuoteId ?? randomUUID(),...(bundle?{bundleQuoteId:bundle.id}:{}),...who,productCode:offer.base,planCode:offer.productCode,priceVersionId:offer.priceVersionId,amountMinor:offer.amountMinor,currency:'CNY',label:offer.label,terms:offer.terms,requestedVersion,createdAt:this.now(),expiresAt:Math.min(this.now()+900000,offer.validUntil),periodStart,periodEnd,calendarAnchorDay,checkoutAvailable:false};
    if(!bundle && !reservedQuoteId){
      const applied=await applyReferrals(client,who.subject,snapshot.quoteId,snapshot.createdAt,snapshot.expiresAt,offer.terms.intervalMonths,[snapshot],periodStart,calendarAnchorDay);
      if(applied)Object.assign(snapshot,{referral:applied.referral,amountMinor:applied.allocation.amountMinor});

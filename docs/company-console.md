@@ -26,6 +26,19 @@ Open `/back-office` on loopback. Use the configured operator ID and its dedicate
 
 The original dashboards and customer/wallet/ledger tables read the actual company-scoped identities, app memberships, wallets and transactions. Totals and hourly31-day trends use database aggregates; freeze events never count twice as settled consumption. Ledger consumer bars/function distribution and customer spending summaries use actual scoped settled transactions. Customer lists are bounded to1,000 rows and recent transactions to50; the ledger supports explicit pagination. Plan charts show empty states until real purchased-plan data is integrated. No former-employer totals, plan percentages or users are copied or simulated in the demo database.
 
+## When changes take effect
+
+Use **定价与收费方案** to save a draft, load it from **价格修订与发布记录** and check the product and payment period before confirmation. Each [revision](integration-contract.md#effective-pricing-revisions) takes effect for new business after confirmation. Complete any required notice or consent before making changes effective.
+
+| What changes | First affected event | What stays fixed |
+| --- | --- | --- |
+| Product price, trial or bundle | New quote or trial after publication, including manual renewals | Valid accepted quotes, paid periods and trials already underway |
+| Referral discount | A new registration with the code | Previously earned months, including unused ones |
+| Default or individual commission and safety period | A new quote from the direct invitee | Previous quote rates, holds and posted amounts. Refunds reverse the recorded amount |
+| Monthly usage, storage allowance and rate | A new quote or complimentary grant | Existing terms and accumulated units |
+
+Review stale selections again. Never charge a difference for an existing term. The payment time must be inside the original quote window even if verification arrives later.
+
 ## Referral and subscription controls
 
 Customers register through the company account service. The previous agent role has no login, menu or provisioning authority. An ordinary customer can earn rewards without staff permissions. The customer profile uses the authenticated product session and never opens the staff console.
