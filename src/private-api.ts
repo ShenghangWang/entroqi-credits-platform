@@ -1,3 +1,7 @@
+import {createMappedWallet} from './customer/create-wallet.js';
+import {registerMeter} from './referrals/meter.js';
+import { registerReferrals } from './referrals/routes.js';
+import { COMPANY_ISSUER } from './company/registry.js';
 import {registerBundleRoutes} from './pricing/bundle-routes.js';
 import { registerPricingRoutes, type PricingOperator } from "./pricing/routes.js";
 import { registerCompanyRoutes, type PlatformOperator } from './company/routes.js';
@@ -16,7 +20,7 @@ export type ServiceCredential = {
   token: string; application: string; issuer: string;
   onboarding: "self_service" | "managed";
   identityMode?: 'isolated' | 'company';
-  permissions: ("provision" | "balance" | "close" | "unlink" | "catalog" | "commercial" | "bundles" | "checkout")[];
+  permissions: ("provision" | "balance" | "close" | "unlink" | "catalog" | "commercial" | "bundles" | "checkout" | "referrals" | "usage")[];
 };
 export function parseCredentials(raw: string): ServiceCredential[] {
   let values: unknown;
@@ -31,10 +35,13 @@ export function parseCredentials(raw: string): ServiceCredential[] {
         typeof c.issuer !== "string" || !/^[A-Za-z0-9:/._-]{1,100}$/.test(c.issuer) ||
         !["self_service", "managed"].includes(c.onboarding) || !Array.isArray(c.permissions) ||
         ![undefined, 'isolated', 'company'].includes(c.identityMode) ||
-        !c.permissions.length || c.permissions.some(p => !["provision", "balance", "close", "unlink", "catalog", "commercial", "bundles", "checkout"].includes(p))) throw new Error("Invalid service credential");
+        !c.permissions.length || c.permissions.some(p => !["provision", "balance", "close", "unlink", "catalog", "commercial", "bundles", "checkout", "referrals","usage"].includes(p))) throw new Error("Invalid service credential");
+    if(c.permissions.includes('usage')&&(c.permissions.length!==1||c.identityMode!=='company'||c.issuer!==COMPANY_ISSUER||!companyApplications.some(a=>a.application===c.application)))throw new Error('Meter credentials must be separate and scoped');
+    if (c.permissions.includes('referrals') && (c.identityMode!=='company'||c.application!=='company-identity'||c.issuer!==COMPANY_ISSUER||c.permissions.length!==1))
+      throw new Error('A separate company referral credential is required');
     if (c.identityMode === 'company' && (c.onboarding !== 'self_service' ||
         c.permissions.includes('close') && c.application !== 'company-identity' ||
-        c.application === 'company-identity' && c.permissions.some(p => p !== 'close'))) throw new Error('Company closure belongs to the identity authority');
+        c.application === 'company-identity' && c.permissions.some(p => p !== 'close' && p !== 'referrals'))) throw new Error('Company closure belongs to the identity authority');
     if (c.identityMode !== 'company' && (c.permissions.includes('unlink') || c.permissions.includes('commercial') || c.permissions.includes('bundles') || c.application === 'company-identity')) throw new Error('Company permission requires company identity mode');
     if (c.permissions.includes('checkout') && (c.identityMode !== 'company' ||
         !companyApplications.some(application => application.application === c.application))) throw new Error('Checkout requires a registered company app');
@@ -57,6 +64,8 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
   const credentials = parseCredentials(JSON.stringify(supplied)).map(c => ({ ...c, hash: digest(c.token) }));
   if (credentials.some(c => c.identityMode === 'company')) await registerIdentityNamespaces(db, credentials);
   const app = Fastify({ logger: false, bodyLimit: 4096, requestTimeout: 10_000, ajv: { customOptions: { removeAdditional: false } } });
+  registerMeter(app,db,credentials.filter(c=>c.permissions.includes('usage')));
+  registerReferrals(app, db, credentials.filter(c=>c.permissions.includes('referrals')).map(c=>c.hash));
   app.get("/health", () => ({ status: "ok" }));
   app.get("/health/db", async (_req, reply) => {
     try { await db.query("select 1"); return { status: "ok" }; }
@@ -90,13 +99,7 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
         const row = mapping.rows[0];
         if (!row) return null;
         if (row.user_id === null && action === "provision") {
-          const user = await client.query("insert into users (status) values ('active')");
-          if (!user.insertId) throw new Error("Missing user ID");
-          const wallet = await client.query("insert into credit_accounts (user_id, account_scope) values ($1, 'personal')", [user.insertId]);
-          if (!wallet.insertId) throw new Error("Missing account ID");
-          await client.query("update customer_external_identities set user_id = $1, account_id = $2 where issuer = $3 and subject = $4",
-            [user.insertId, wallet.insertId, caller.issuer, subject]);
-          row.user_id = user.insertId; row.account_id = wallet.insertId;
+          Object.assign(row,await createMappedWallet(client,caller.issuer,subject));
         }
         if (!row.account_id) return null;
         if (caller.identityMode === 'company' && action === 'balance') {

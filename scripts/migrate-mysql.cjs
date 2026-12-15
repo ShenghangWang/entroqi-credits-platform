@@ -668,6 +668,85 @@ MIGRATIONS.push({name:'000018_alipay_subscription_orders',statements:[
 ]});
 DOWN_TABLES.unshift('alipay_subscription_orders');
 
+MIGRATIONS.push({name:'000019_direct_referrals',statements:[
+ `CREATE TABLE IF NOT EXISTS referral_policies (
+  scope_key VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  clearance VARCHAR(64) NULL, master_revision INT UNSIGNED NULL, revision INT UNSIGNED NOT NULL, bps SMALLINT UNSIGNED NOT NULL,
+  actor VARCHAR(64) NOT NULL, reason VARCHAR(400) NOT NULL, effective_ms BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (scope_key,revision), INDEX switch_history(scope_key,master_revision,effective_ms,revision), CHECK (bps<=9900)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS referral_reviews (
+  id CHAR(36) PRIMARY KEY, actor VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  decision JSON NOT NULL, expires_ms BIGINT UNSIGNED NOT NULL, confirmed_ms BIGINT UNSIGNED NULL
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS referral_members (
+  subject VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  code CHAR(16) CHARACTER SET ascii COLLATE ascii_bin UNIQUE NOT NULL,
+  joined_ms BIGINT UNSIGNED NOT NULL, closed BOOLEAN NOT NULL DEFAULT FALSE,
+  source_code CHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL, detached_ms BIGINT UNSIGNED NULL,
+  member_clearance VARCHAR(64) NULL, member_epoch INT UNSIGNED NOT NULL DEFAULT 0,
+  member_version INT UNSIGNED NOT NULL DEFAULT 0,
+  personal_revision INT UNSIGNED NOT NULL DEFAULT 0, personal_clearance VARCHAR(64) NULL,
+  invite_epoch INT UNSIGNED NULL, invite_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  invite_revision INT UNSIGNED NOT NULL DEFAULT 0, invite_clearance VARCHAR(64) NULL,
+  discount_bps SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  reservation CHAR(36) NULL, slot_start BIGINT NULL, slot_end BIGINT NULL, INDEX by_quote(reservation), reserved_until BIGINT UNSIGNED NULL, consumed BOOLEAN NOT NULL DEFAULT FALSE,
+  INDEX referral_ready (source_code,consumed,joined_ms), CHECK (code<>source_code),
+  FOREIGN KEY(source_code) REFERENCES referral_members(code)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS referral_quotes (
+  quote_id CHAR(36) PRIMARY KEY, buyer VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  reward_count INT UNSIGNED NOT NULL, reward_subject VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  referrer_code CHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  sale_state ENUM('pending','paid','refund_pending','refunded') NOT NULL DEFAULT 'pending',
+  safety_days SMALLINT UNSIGNED NOT NULL, eligible_ms BIGINT UNSIGNED NULL,
+  final_ms BIGINT UNSIGNED NULL, final_reference VARCHAR(96) UNIQUE, provider VARCHAR(40) NULL,
+  INDEX direct_sales(referrer_code,sale_state,buyer), CHECK (safety_days BETWEEN 7 AND 365),
+  payee_id BIGINT NULL, commission_bps SMALLINT UNSIGNED NOT NULL, member_revision INT UNSIGNED NULL,
+  earning_clearance VARCHAR(64) NULL, personal_revision INT UNSIGNED NULL,
+  invite_revision INT UNSIGNED NULL, invite_source CHAR(16) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  FOREIGN KEY(buyer) REFERENCES referral_members(subject), FOREIGN KEY(reward_subject) REFERENCES referral_members(subject)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS referral_commissions (
+  quote_id CHAR(36) NOT NULL, entry_type ENUM('accrual','reversal') NOT NULL,
+  buyer VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  payee_id BIGINT NOT NULL, paid_minor DECIMAL(16,0) NOT NULL, commission_bps SMALLINT UNSIGNED NOT NULL,
+  amount_minor DECIMAL(16,0) NOT NULL, recorded_ms BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY(quote_id,entry_type), INDEX payee_statement(payee_id,recorded_ms),
+  INDEX buyer_sales(buyer,entry_type), FOREIGN KEY(quote_id) REFERENCES referral_quotes(quote_id)
+ ) ENGINE=InnoDB`
+]});
+DOWN_TABLES.unshift('referral_commissions','referral_quotes','referral_members','referral_reviews','referral_policies');
+
+MIGRATIONS.push({name:'000020_subscription_benefits',statements:[
+ `CREATE TABLE IF NOT EXISTS commission_requests (
+   id CHAR(36) PRIMARY KEY, payee_id BIGINT NOT NULL, amount_minor DECIMAL(24,0) NOT NULL,
+   state ENUM('requested','paid','void') NOT NULL, requested_ms BIGINT NOT NULL,
+   resolved_ms BIGINT NULL, actor VARCHAR(64) NULL, reference_id VARCHAR(96) UNIQUE,
+   INDEX by_payee(payee_id,state), CHECK (amount_minor>0)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS benefit_controls (
+   scope_key VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, revision INT NOT NULL,
+   actor VARCHAR(64) NOT NULL, reason VARCHAR(400) NOT NULL, payload JSON NOT NULL,
+   recorded_ms BIGINT NOT NULL, PRIMARY KEY (scope_key,revision)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS benefit_terms (
+   id CHAR(36) PRIMARY KEY, subject VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+   application VARCHAR(64) NOT NULL, kind ENUM('complimentary','paid') NOT NULL,
+   starts BIGINT NOT NULL, ends BIGINT NOT NULL, anchor_day INT NOT NULL, months INT NOT NULL,
+   credits INT NOT NULL, storage_mib INT NOT NULL, storage_rate INT NOT NULL DEFAULT 0, revoked BOOLEAN NOT NULL DEFAULT FALSE,
+   actor VARCHAR(64) NULL, reason VARCHAR(400) NULL, recorded_ms BIGINT NOT NULL,
+   INDEX by_subject(subject,application,starts,ends), CHECK (months BETWEEN 1 AND 24 AND credits>=0 AND ends>starts)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS benefit_usage (
+   id CHAR(36) PRIMARY KEY, subject VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+   application VARCHAR(64) NOT NULL, resource ENUM('ai','compute','storage') NOT NULL,
+   reserved INT NOT NULL, actual INT NULL, volume_mib INT NULL, duration_hours INT NULL, created_ms BIGINT NOT NULL, settled_ms BIGINT NULL,
+   INDEX by_subject(subject,application), CHECK((reserved>0 OR (reserved=0 AND resource='storage')) AND (actual IS NULL OR actual BETWEEN 0 AND reserved))
+ ) ENGINE=InnoDB`
+]});
+DOWN_TABLES.unshift('benefit_usage','benefit_terms','benefit_controls','commission_requests');
+
 const MIGRATION_NAMES = MIGRATIONS.map((migration) => migration.name);
 
 function mysqlConfig() {

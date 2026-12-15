@@ -56,6 +56,9 @@ export function featureCoverage(access: CurrentAccess) {
       basis = 'paid';
       features.push(...policy.legacy);
     }
+  } else if (access.entitled && access.basis === 'complimentary') {
+    basis = 'complimentary';
+    features.push(...policy.subscription);
   } else if (access.entitled && access.basis === 'trial') {
     basis = 'trial';
     features.push(...policy.trial);

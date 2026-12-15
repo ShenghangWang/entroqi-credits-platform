@@ -16,7 +16,6 @@ const passwordResetRequestKey = ref(0)
 
 const roleThemeClass = computed(() => {
   if (authStore.role === 'admin') return 'role-theme-admin'
-  if (authStore.role === 'agent') return 'role-theme-agent'
   return 'role-theme-developer'
 })
 
@@ -24,15 +23,13 @@ const roleLabel = computed(() => {
   if (authStore.isReadOnlyReviewer) return '只读审核后台'
   if (authStore.role === 'developer') return '公司所有者后台'
   if (authStore.role === 'admin') return '公司管理员后台'
-  if (authStore.role === 'agent') return '代理商后台'
   return '未授权'
 })
 
 const roleScope = computed(() => {
   if (authStore.isReadOnlyReviewer) return '授权应用 / 只读'
   if (authStore.role === 'developer') return '全平台 / 全应用 / 全客户'
-  if (authStore.role === 'admin') return '销售部 / 全平台只读 / 代理商运营'
-  if (authStore.role === 'agent') return '本人名下客户 / 返佣结算'
+  if (authStore.role === 'admin') return '客户与流水 / 授权产品管理'
   return '需要后台账号'
 })
 
@@ -41,10 +38,8 @@ const navItems = computed(() => {
     return [
       { label: '系统总览', anchor: 'developer-dashboard', icon: 'mdi:view-dashboard-outline' },
       { label: '管理员表', anchor: 'developer-admins', icon: 'mdi:shield-account-outline' },
-      { label: '代理商表', anchor: 'developer-agents', icon: 'mdi:handshake-outline' },
       { label: '客户表', anchor: 'developer-customers', icon: 'mdi:account-group-outline' },
       { label: '流水表', anchor: 'developer-transactions', icon: 'mdi:chart-line' },
-      { label: '结算审批', anchor: 'developer-settlements', icon: 'mdi:cash-check' },
       { label: '功能计费', anchor: 'developer-billing', icon: 'mdi:tune-variant' },
       {label:'所有者与操作记录',anchor:'owners',icon:'mdi:history'},
       ...(authStore.permissions.includes('pricing:read') ? [{label:'定价与收费方案',anchor:'pricing',icon:'mdi:calculator'}] : []),
@@ -54,20 +49,9 @@ const navItems = computed(() => {
   if (authStore.role === 'admin') {
     return [
       { label: '系统总览', anchor: 'admin-dashboard', icon: 'mdi:view-dashboard-outline' },
-      ...(!authStore.isReadOnlyReviewer ? [{ label: '代理商表', anchor: 'admin-agents', icon: 'mdi:handshake-outline' }] : []),
       { label: '客户表', anchor: 'admin-users', icon: 'mdi:account-group-outline' },
       { label: '流水表', anchor: 'admin-transactions', icon: 'mdi:chart-line' },
-      ...(!authStore.isReadOnlyReviewer ? [{ label: '结算审批', anchor: 'admin-settlements', icon: 'mdi:cash-check' }] : []),
       ...(authStore.permissions.includes('pricing:read') ? [{label:'定价与收费方案',anchor:'pricing',icon:'mdi:calculator'}] : []),
-    ]
-  }
-
-  if (authStore.role === 'agent') {
-    return [
-      { label: '代理工作台', anchor: 'agent-dashboard', icon: 'mdi:view-dashboard-outline' },
-      { label: '客户表', anchor: 'agent-customers', icon: 'mdi:account-group-outline' },
-      { label: '流水表', anchor: 'agent-consumption', icon: 'mdi:chart-line' },
-      { label: '返佣结算', anchor: 'agent-settlements', icon: 'mdi:cash-multiple' },
     ]
   }
 
@@ -163,7 +147,7 @@ function handleApplicationContextChange(context: {
 
       <div class="back-office-bottom-actions">
         <button
-          v-if="authStore.role === 'developer' || authStore.role === 'admin' || authStore.role === 'agent'"
+          v-if="authStore.role === 'developer' || authStore.role === 'admin'"
           type="button"
           class="back-office-password-reset"
           @click="handlePasswordResetClick"
@@ -253,14 +237,6 @@ function handleApplicationContextChange(context: {
   --bo-role-accent-soft: #dcfce7;
 }
 
-.back-office-layout.role-theme-agent {
-  --bo-role-bg: #fff8ed;
-  --bo-role-sidebar: #422006;
-  --bo-role-sidebar-soft: rgba(245, 158, 11, 0.16);
-  --bo-role-accent: #d97706;
-  --bo-role-accent-strong: #b45309;
-  --bo-role-accent-soft: #fef3c7;
-}
 
 .back-office-sidebar {
   position: sticky;

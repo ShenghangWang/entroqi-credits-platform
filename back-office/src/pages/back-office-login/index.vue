@@ -76,7 +76,7 @@ async function handleSubmit() {
     }
     const user = await authStore.login(credentials, staffTotpRequired.value)
 
-    if (user.role !== 'developer' && user.role !== 'admin' && user.role !== 'agent') {
+    if (user.role !== 'developer' && user.role !== 'admin') {
       await authStore.logout(false)
       errorText.value = '该账号不是后台角色，无法进入积分后台控制台。'
       return
@@ -114,7 +114,7 @@ async function handleSubmit() {
       </div>
       <div class="login-brand-foot">
         <Icon icon="mdi:shield-check-outline" />
-        <span>Company owner / Admin / Agent 权限由后台会话决定</span>
+        <span>公司所有者与管理员使用独立账号登录</span>
       </div>
     </section>
 
@@ -172,7 +172,7 @@ async function handleSubmit() {
         </section>
 
         <p class="login-hint">
-          普通用户可自行注册公司账号；代理商机制为可选功能，不影响用户自行注册。
+          顾客请在产品页面登录自己的公司账户。
         </p>
       </div>
     </section>

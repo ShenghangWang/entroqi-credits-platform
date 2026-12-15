@@ -107,7 +107,7 @@ it('rate limits failed codes per account and denies customers and wrong staff cr
   expect(passwordOnly.statusCode).toBe(401);
   expect(passwordOnly.headers['set-cookie']).toBeUndefined();
   expect((await submit(app, { ...owner, token: customerService.token }, goodCode)).statusCode).toBe(401);
-  for (const path of ['/api/v1/platform/pricing/products', '/api/v1/credits/admin/overview', '/api/v1/platform/commission-policy']) {
+  for (const path of ['/api/v1/platform/pricing/products', '/api/v1/credits/admin/overview', '/api/v1/platform/pricing/referrals']) {
     expect((await app.inject({ url: path, headers: { authorization: `Bearer ${customerService.token}` } })).statusCode).toBe(401);
   }
   for (let attempt = 0; attempt < 4; attempt++) expect((await submit(app, owner, wrong)).statusCode).toBe(401);
@@ -170,7 +170,7 @@ it('recovers a lost phone through the private authority and retains the separate
   expect(reviewerLogin.json<{ data: { userInfo: { permissions: string[] } } }>().data.userInfo.permissions).toEqual(['staff:review', 'menu:home', 'menu:pricing', 'pricing:read']);
   const atlasProduct = companyApplications.find(item => item.application === 'atlas-ai')!.priceProductCode;
   expect((await app.inject({ url: `/api/v1/platform/pricing/products/${encodeURIComponent(atlasProduct)}`, headers: { cookie: reviewerCookie } })).statusCode).toBe(403);
-  for (const path of ['admin-policy-overrides', 'agents', 'owner-administration', 'settlement-applications', 'pricing/bundles']) {
+  for (const path of ['admin-policy-overrides', 'pricing/referrals', 'owner-administration', 'pricing/bundles']) {
     expect((await app.inject({ url: `/api/v1/platform/${path}`, headers: { cookie: reviewerCookie } })).statusCode).toBe(403);
   }
   expect((await app.inject({ method: 'POST', url: '/api/v1/platform/users', headers: { cookie: reviewerCookie, origin: https }, payload: {} })).statusCode).toBe(403);

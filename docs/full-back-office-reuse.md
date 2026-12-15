@@ -14,11 +14,11 @@ Keep Vue, ECharts, Naive UI, Pinia and Iconify. Pin and audit dependencies; adap
 
 The private adapter validates a compiled-build snapshot before listening: regular files only, no symlink files/directories, at most128asset entries,256KiB HTML,4MiB per asset and16MiB aggregate. Browser URLs select exact in-memory assets, never filesystem paths. An invalid build leaves the console unavailable; the private finance API remains separate. Restart the service after publishing a new build. This reuses the existing interface and Node file primitives; see the [security review](verification/dependency-review-2026-11-04.md).
 
-## Identity and optional agents
+## Identity and referral eligibility
 
 The console's operator login exchanges a dedicated configured staff credential for a short-lived HttpOnly/SameSite session. It is a private staff control plane, not another customer signup or password database. Browser storage never receives long-lived product/identity/operator credentials. Staff roles are server-resolved; only explicitly scoped staff can browse the company data.
 
-Regular product users continue self-registration through the one existing company authority. They need no Agent or invitation. Preserve the original agent approval/relation/commission/settlement domain services and optional UI/policy source. `CREDITS_AGENT_WORKFLOWS_ENABLED` controls use of agent staff sessions; default off. Agent identity must bind to a verified company subject and approved agent profile before financial data can be scoped to referred users. Neither an Agent role nor staff privileges grants product purchases.
+15 December update. Customers self-register through company identity. Retire the original agent role, associated staff screens and provisioning paths. Preserve historic data, accounting services and regression tests. Personal commission eligibility and a code’s future invitee policy are independent of staff roles. See [console operations](company-console.md#referral-and-subscription-controls).
 
 The existing core remains responsible for ledger arithmetic, locking, idempotency and agent commission transitions. Until the owning company-identity and merchant/settlement interfaces are configured, corresponding mutations must fail closed and explain the missing integration; do not silently create a second password store or issue payments. No legacy caller-supplied-identity/payment HTTP builder is revived.
 
@@ -28,7 +28,7 @@ The official [Alipay OpenAPI SDK](https://github.com/alipay/alipay-sdk-nodejs-al
 
 ## Verification
 
-Verify the actual reused production Vue build and each original dashboard/table role against only the clean Entroqi database. Test cookie attributes, origin/session failure, role forgery and scope isolation; preserve all existing financial/agent tests. Inspect the live empty charts and verify their aggregates using synthetic isolated-test data, never copy historical customer totals into the company database. Show actual registrations and zero records when the new company store is empty. Record dependency audits, tests, screenshots and remaining activation boundaries in the handoff.
+Verify the actual reused production Vue build and each supported dashboard and table role against only the clean Entroqi database. Test cookie attributes, origin/session failure, role forgery and scope isolation; preserve all existing financial/agent tests. Inspect the live empty charts and verify their aggregates using synthetic isolated-test data, never copy historical customer totals into the company database. Show actual registrations and zero records when the new company store is empty. Record dependency audits, tests, screenshots and remaining activation boundaries in the handoff.
 
 ## Repository consolidation — 4 November 2026
 

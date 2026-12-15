@@ -20,7 +20,7 @@ Publication affects future offers. Each verified purchase stores its accepted im
 
 ## Implemented and checked locally
 
-Original Vue/Naive UI/ECharts layout, charts, role/agent features and one HttpOnly staff login are reused. The calculator uses the existing exact-decimal backend. Additive migrations000014–000016 retain financial history and add transactional trials, quotes, receipts and indexed relational subscription contracts. Old permanent grants remain readable for historical commitments, with no new sale path.
+The original Vue/Naive UI/ECharts layout, charts and staff sessions are reused. Direct referrals grant no staff access. Keep the referral credential and commission review reference absent until the customer program has passed legal, tax and cost review. The existing restricted test remains one full-price quote with no reward or commission. See [commission and settlement gates](integration-contract.md#optional-direct-member-commission). The calculator uses the existing exact-decimal backend. Additive migrations000014–000016 retain financial history and add transactional trials, quotes, receipts and indexed relational subscription contracts. Old permanent grants remain readable for historical commitments, with no new sale path.
 
 The trusted verified-settlement writer binds quote/payment/customer/amount/period, prevents replay/conflicting or overlapping fulfillment and preserves refund outcomes. It has no public grant endpoint or permissive verifier. Fixtures do not establish a live provider integration. Original dashboard metrics read verified receipts/paid records, never fabricated sales.
 

@@ -16,10 +16,8 @@ import type {
   CreditsCustomerProfile,
   CreditsTransaction,
   PlatformAdminPolicyOverride,
-  PlatformAgentPolicyOverride,
   PlatformDashboard,
 } from '@/api/visual-workbench'
-import type { AccountCreationPolicyState } from '@/policies/accountProvisioning'
 
 type ChartPeriod = 'today' | '7d' | '30d'
 type ChartMetric = 'consume' | 'recharge'
@@ -41,20 +39,17 @@ const props = defineProps<{
   filteredCustomerProfiles: CreditsCustomerProfile[]
   customerColumns: DataTableColumns<CreditsCustomerProfile>
   adminPolicyOverrides: PlatformAdminPolicyOverride[]
-  agentPolicyOverrides: PlatformAgentPolicyOverride[]
-  accountCreationPolicyState: AccountCreationPolicyState
   isFunctionBillingOpen: boolean
   selectedApplicationFunctions: CreditsAdminOverview['applicationFunctions']
   functionColumns: DataTableColumns<CreditsAdminOverview['applicationFunctions'][number]>
   adminAuthorizationColumns: DataTableColumns<PlatformAdminPolicyOverride>
-  agentAuthorizationColumns: DataTableColumns<PlatformAgentPolicyOverride>
   selectedApplicationLabel: string
   collapseStorageKey: string
 }>()
 
 const emit = defineEmits<{
   refresh: []
-  'create-account': [role: 'admin' | 'agent' | 'user']
+  'create-account': [role: 'admin' | 'user']
   'update:selectedApplicationCode': [code: string]
   'update:isFunctionBillingOpen': [open: boolean]
   'update:isPermissionsOpen': [open: boolean]
@@ -63,7 +58,6 @@ const emit = defineEmits<{
 const chartPeriod = ref<ChartPeriod>('7d')
 const chartMetric = ref<ChartMetric>('recharge')
 const chartRef = ref<HTMLElement | null>(null)
-const developerAgentSearchQuery = ref('')
 const developerCustomerSearchQuery = ref('')
 let chartInstance: echarts.ECharts | null = null
 
@@ -141,7 +135,7 @@ const overviewList = computed(() => {
     },
     {
       key: 'customer-accounts',
-      label: '客户数量(含代理)',
+      label: '客户数量',
       value: String(dashboardMetrics.value?.customerAccountCount ?? customerProfiles.value.length),
     },
     {
@@ -173,12 +167,6 @@ function matchesUsernameOrPhone(query: string, username?: string | null, phone?:
   if (!keyword) return true
   return [username, phone].some((value) => normalizeSearchText(value).includes(keyword))
 }
-
-const searchedAgentPolicyOverrides = computed(() =>
-  props.agentPolicyOverrides.filter((item) =>
-    matchesUsernameOrPhone(developerAgentSearchQuery.value, item.username, item.phone),
-  ),
-)
 
 const searchedCustomerProfiles = computed(() =>
   props.filteredCustomerProfiles.filter((item) =>
@@ -500,7 +488,7 @@ onBeforeUnmount(() => {
         <div class="dev-section-head">
           <div>
             <h3>账号与权限</h3>
-            <p class="dev-section-sub">开发者可创建 Admin、Agent 和 User，并通过精细化权限控制实现安全管理</p>
+            <p class="dev-section-sub">客户通过公司账户自行注册。</p>
           </div>
         </div>
 
@@ -512,12 +500,6 @@ onBeforeUnmount(() => {
               </template>
               创建 Admin
             </NButton>
-            <NButton @click="emit('create-account', 'agent')">
-              <template #icon>
-                <Icon icon="mdi:handshake-outline" />
-              </template>
-              创建 Agent
-            </NButton>
             <NButton @click="emit('create-account', 'user')">
               <template #icon>
                 <Icon icon="mdi:account-plus-outline" />
@@ -526,33 +508,12 @@ onBeforeUnmount(() => {
             </NButton>
           </div>
 
-          <div class="dev-toggle-grid">
-            <article class="dev-toggle-card">
-              <div>
-                <h4>允许公司管理员创建 User</h4>
-              </div>
-              <NSwitch v-model:value="accountCreationPolicyState.developerAllowsAdminCreateUsers" />
-            </article>
-            <article class="dev-toggle-card">
-              <div>
-                <h4>允许公司管理员创建 Agent</h4>
-              </div>
-              <NSwitch v-model:value="accountCreationPolicyState.developerAllowsAdminCreateAgentsAndUsers" />
-            </article>
-            <article class="dev-toggle-card">
-              <div>
-                <h4>允许代理商创建 User</h4>
-              </div>
-              <NSwitch v-model:value="accountCreationPolicyState.developerAllowsAgentCreateUsers" />
-            </article>
-          </div>
-
           <div class="dev-management-stack">
             <section class="dev-auth-block">
               <div class="dev-collapse-head">
                 <span>
                   <strong>公司管理员授权</strong>
-                  <small>二级开关，控制 Admin 是否能创建 Agent 及 User</small>
+                  <small>管理员权限以当前授权为准。</small>
                 </span>
               </div>
               <div class="dev-collapse-body">
@@ -565,40 +526,6 @@ onBeforeUnmount(() => {
                   :pagination="compactTablePagination"
                 />
                 <p v-else class="dev-auth-empty">暂无公司管理员账号</p>
-              </div>
-            </section>
-
-            <section class="dev-auth-block">
-              <div class="dev-collapse-head">
-                <span>
-                  <strong>代理商授权与管理</strong>
-                  <small>{{ searchedAgentPolicyOverrides.length }} 条记录；控制 Agent 创建 User，并可禁用 Agent。</small>
-                </span>
-              </div>
-              <div class="dev-collapse-body">
-                <div class="dev-table-toolbar">
-                  <NInput
-                    v-model:value="developerAgentSearchQuery"
-                    clearable
-                    placeholder="按 username 或手机号搜索代理商"
-                    class="dev-table-search"
-                  >
-                    <template #prefix>
-                      <Icon icon="mdi:magnify" />
-                    </template>
-                  </NInput>
-                </div>
-                <NDataTable
-                  v-if="searchedAgentPolicyOverrides.length"
-                  :columns="agentAuthorizationColumns"
-                  :data="searchedAgentPolicyOverrides"
-                  :bordered="false"
-                  :single-line="false"
-                  :pagination="tablePagination"
-                />
-                <p v-else class="dev-auth-empty">
-                  {{ agentPolicyOverrides.length ? '没有匹配的代理商账号' : '暂无代理商账号' }}
-                </p>
               </div>
             </section>
 

@@ -46,7 +46,7 @@ export async function registerCompanyRoutes(app: FastifyInstance, db: Database, 
     const operator = bearer(request, current);
     if (!operator) return reply.code(401).send({ error: 'unauthorized' });
     verified.set(request, operator);
-    if (operator.role === 'agent') return reply.code(403).send({ error: 'Use the scoped agent back-office session' });
+    if (!['developer','admin'].includes(operator.role??'developer')) return reply.code(403).send({ error: 'Invalid staff role' });
     if (Object.keys(request.query).some(key => !['section', 'cursor'].includes(key)) ||
       !['overview', 'customers', 'transactions', 'prices'].includes(request.query.section ?? 'overview') ||
       request.query.cursor !== undefined && (!/^\d{1,16}$/.test(request.query.cursor) || !Number.isSafeInteger(Number(request.query.cursor)))) return reply.code(400).send({ error: 'bad_request' });

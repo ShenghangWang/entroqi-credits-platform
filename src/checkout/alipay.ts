@@ -14,7 +14,7 @@ export type PaymentOrder = {
 export type VerifiedPaymentNotice = {
   orderNo: string; tradeNo: string; amountMinor: string; paidAt: number | null;
 };
-export type VerifiedTrade = VerifiedPaymentNotice & { merchantConfirmed: boolean };
+export type VerifiedTrade = VerifiedPaymentNotice & { merchantConfirmed: boolean; finished?: boolean };
 type TradeLookup = { state: 'paid'; trade: VerifiedTrade } | { state: 'not_found' | 'waiting' | 'closed' };
 export type RefundOrder = PaymentOrder & { tradeNo: string; refundNo: string };
 export interface CheckoutProvider {
@@ -144,7 +144,7 @@ export function createAlipayProvider(options: Merchant & {
       if (data.trade_status === 'WAIT_BUYER_PAY') return { state: 'waiting' };
       if (data.trade_status === 'TRADE_CLOSED') return { state: 'closed' };
       if (!paid(data.trade_status)) throw new Error('Unknown Alipay trade status');
-      return { state: 'paid', trade: { ...payment(data, 'send_pay_date'), merchantConfirmed } };
+      return { state: 'paid', trade: { ...payment(data, 'send_pay_date'), merchantConfirmed, ...(data.trade_status==='TRADE_FINISHED'?{finished:true}:{}) } };
     },
     async requestRefund(order) {
       const data = await call('alipay.trade.refund', {

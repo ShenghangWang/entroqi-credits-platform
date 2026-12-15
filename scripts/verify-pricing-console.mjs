@@ -1,5 +1,6 @@
 // Actual browser, original private Vue UI and real disposable MySQL.
 // Public CI exercises the session/API contract without pretending to build private UI.
+import {ReferralProgram} from '../dist/referrals/program.js';
 import {chromium} from 'playwright';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';
 import {createRequire} from 'node:module';import {mkdir,writeFile,stat} from 'node:fs/promises';import {resolve} from 'node:path';import mysql from 'mysql2/promise';
 import {buildPrivateApp} from '../dist/private-api.js';import {loadEnv} from '../dist/config/env.js';import {createDatabase} from '../dist/db/pool.js';
@@ -20,6 +21,70 @@ try{
  if(fullUI){await page.goto(origin+'/back-office/login');await page.getByLabel('账号',{exact:true}).fill(owner.id);await page.getByLabel('操作员凭证',{exact:true}).fill(owner.token);await page.getByRole('button',{name:'登录积分后台',exact:true}).click();await page.getByRole('button',{name:'定价与收费方案',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.plan-choice').length===4);assert.equal(await page.locator('.product-picker select option').count(),3);assert.equal(await page.getByLabel('授权的软件版本 / Atlas 版次',{exact:true}).count(),0)}
  else{await page.goto(origin+'/health');await page.evaluate(async owner=>{const r=await fetch('/api/v1/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:owner.id,password:owner.token})});if(!r.ok)throw new Error('Staff login failed')},owner)}
  const call=(path,body)=>page.evaluate(async({path,body})=>{const r=await fetch('/api/v1/platform/pricing'+path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw new Error('Staff pricing API failed '+r.status+' '+await r.text());return(await r.json()).data},{path,body});
+ if(fullUI){
+  // Disposable credentials and registrar only. No live account or external payment.
+  process.env.CREDITS_MEMBER_COMMISSION_REVIEW='fixture-only';
+  const program=new ReferralProgram(db),code='90ABCDEF01234567',second='90ABCDEF01234568';
+  await program.register({subject:'referrer',source:null,code,joinedAt:Date.now()});
+  const panel=page.locator('section.referrals'),controls=panel.locator('.referral-controls');
+  await controls.locator('summary').click();
+  const reason=controls.getByLabel('变更依据'),toggle=controls.getByRole('switch',{name:'推荐码 '+code+' 受邀人佣金'});
+  await reason.fill('Isolated code control');
+  await toggle.click();
+  assert.equal(await toggle.getAttribute('aria-checked'),'false');
+  await controls.getByRole('button',{name:'确认此码设置'}).click();
+  await controls.getByText(/该推荐码的设置已保存/).waitFor();
+  await controls.locator('button[aria-checked=true]').waitFor();
+  await program.register({subject:'invited',code:second,source:code,joinedAt:Date.now()});
+  assert.equal((await program.profile('invited')).commissionBps,2000);
+  await reason.fill('Reset future signups');
+  await controls.getByRole('switch',{name:'全部开启'}).click();
+  await controls.getByRole('button',{name:'取消'}).click();
+  await controls.getByRole('switch',{name:'全部开启'}).click();
+  await controls.getByRole('button',{name:'确认全部重置'}).click();
+  await controls.getByRole('switch',{name:'全部关闭'}).waitFor();
+  await reason.fill('Disable future signups');
+  await controls.getByRole('switch',{name:'全部关闭'}).click();
+  await controls.getByRole('button',{name:'确认全部重置'}).click();
+  await controls.getByRole('switch',{name:'全部开启'}).waitFor();
+  assert.equal(await toggle.getAttribute('aria-checked'),'false');
+  assert.equal((await program.profile('invited')).commissionBps,2000);
+  await reason.fill('Remove relationship');
+  await controls.getByLabel('被推荐人的推荐码').fill(second);
+  await controls.getByRole('button',{name:'核对解除关系'}).click();
+  await controls.getByRole('button',{name:'确认解除关系'}).click();
+  await controls.getByText(/关系已解除/).waitFor();
+  assert.equal((await program.profile('invited')).commissionBps,2000);
+  const own=controls.getByRole('switch',{name:'推荐码 '+code+' 本人佣金资格'});
+  await reason.fill('Individual override only');
+  await own.click();
+  assert.equal(await own.getAttribute('aria-checked'),'false');
+  await controls.getByRole('button',{name:'确认本人资格'}).click();
+  await controls.getByText(/本人佣金资格已保存/).waitFor();
+  await controls.locator('button[aria-checked=true]').waitFor();
+  assert.equal(await own.getAttribute('aria-checked'),'true');
+  assert.equal(await toggle.getAttribute('aria-checked'),'false');
+  assert.equal((await program.profile('referrer')).commissionBps,2000);
+  await controls.locator('summary').click();
+  await panel.getByText(/佣金安全期 · 当前/).click();
+  await panel.getByLabel('安全期（天）').fill('14');
+  await panel.getByLabel('安全期调整依据').fill('Confirmed synthetic policy');
+  await panel.getByRole('checkbox',{name:'已核对退款期限与安全期'}).check();
+  await panel.getByRole('button',{name:'保存安全期'}).click();
+  await panel.getByText(/安全期已保存/).waitFor();
+  assert.equal((await program.profile('invited')).safetyDays,14);
+  assert.doesNotMatch(await panel.innerText(),/代理|代理商/);
+  await panel.getByRole('button',{name:'刷新规则'}).click();
+  await panel.getByLabel('调整对象').selectOption('member-'+second);
+  await panel.getByLabel('个人佣金比例（%）').fill('17.5');
+  await panel.getByLabel('调整原因').fill('Direct sales fixture');
+  await panel.getByRole('checkbox',{name:/已核对推广资格/}).check();
+  await panel.getByRole('button',{name:'确认调整'}).click();
+  await panel.getByText(/已更新至 17.50%/).waitFor();
+  assert.equal((await program.profile('invited')).commissionBps,1750);
+  delete process.env.CREDITS_MEMBER_COMMISSION_REVIEW;
+  checks.push('Code review, master reset both ways, original signup qualification preserved, unlink and individual rate.');
+ }
  const offers=async()=>{const r=await fetch(origin+'/v1/offers/'+encodeURIComponent(base),{headers:{authorization:'Bearer '+services[0].token}});assert.equal(r.status,200);return r.json()};
  const pick=async label=>{await page.locator('.plan-choice').filter({has:page.getByText(label,{exact:true})}).click()};
  const confirm=async(withdraw=false)=>{await page.getByLabel('发布原因',{exact:true}).fill(withdraw?'Owner confirms withdrawal while preserving paid periods':'Owner confirms this app and subscription price');const button=page.getByRole('button',{name:withdraw?'确认停售并生效':'确认发布价格并生效',exact:true});assert.equal(await button.isEnabled(),false);await page.getByRole('checkbox',{name:'我已核对应用、付款周期、总价和可购买状态',exact:true}).check();await button.click();await page.getByText('已确认发布并生效。已支付用户的价格与到期日保持不变。',{exact:true}).waitFor()};

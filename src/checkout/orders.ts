@@ -1,3 +1,4 @@
+import {freezeRefund} from '../referrals/safety.js';
 import { RestrictedPurchase, type PurchaseApproval } from './restricted-purchase.js';
 import { randomUUID } from 'node:crypto';
 import { companyApplications } from '../company/registry.js';
@@ -185,6 +186,32 @@ export class AlipayOrders {
     });
   }
 
+  // Private reconciliation only. Require evidence of closed refund/dispute
+  // rights as well as a signed terminal trade. A paid callback cannot do this.
+  async confirmFinality(orderNo:string,reference:string){
+    if(!/^[a-zA-Z0-9_-]{8,96}$/.test(reference))throw new BadRequestError('Finality evidence required');
+    const order=await this.load(this.db,orderNo);
+    if(order.status!=='paid'||!order.trade_no||order.refund_ack)throw new ConflictError('Order unavailable');
+    const lookup=await this.provider.trade(providerOrder(order),order.trade_no);
+    if(lookup.state!=='paid'||!lookup.trade.finished)throw new ConflictError('Trade is not final');
+    checkEvidence(order,lookup.trade);
+    return this.db.withTransaction(async c=>{
+      const latest=await this.load(c,orderNo,true);
+      checkEvidence(latest,lookup.trade);
+      const now=this.now();
+      if(latest.status!=='paid'||latest.refund_ack||latest.trade_no!==order.trade_no||
+        (!lookup.trade.merchantConfirmed&&latest.notified_paid_at===null))throw new ConflictError('Cannot confirm finality');
+      const row=(await c.query<{final_reference:string|null}>(`select q.final_reference from referral_quotes q
+        join referral_commissions s on s.quote_id=q.quote_id and s.entry_type='accrual'
+        where q.quote_id=$1 and q.buyer=$2 and q.provider=$3 and q.sale_state='paid'
+        and q.eligible_ms<=$4 and s.paid_minor=$5 for update`,
+        [latest.quote_id,latest.subject,'alipay-'+this.mode,now,latest.amount_minor])).rows[0];
+      if(!row||row.final_reference&&row.final_reference!==reference)throw new ConflictError('Commission ineligible for release');
+      if(!row.final_reference)await c.query('update referral_quotes set final_ms=$1,final_reference=$2 where quote_id=$3',[now,reference,latest.quote_id]);
+      return 'confirmed';
+    });
+  }
+
   async inspect(orderNo: string) {
     const row = await this.load(this.db, orderNo);
     return {orderNo: row.order_no, quoteId: row.quote_id, kind: row.quote_kind, mode: this.mode,
@@ -198,6 +225,7 @@ export class AlipayOrders {
       const order = await this.load(client, orderNo, true);
       if (order.status === 'awaiting' || order.status === 'closed') throw new ConflictError('Only a verified paid order can be refunded here');
       if (order.status === 'paid') {
+        await freezeRefund(client,order.quote_id,this.now());
         await client.query("update alipay_subscription_orders set status='refund_pending' where order_no=$1", [orderNo]);
       }
       return order;

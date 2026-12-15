@@ -1,4 +1,5 @@
 // Verify the actual private original Vue console against disposable MySQL.
+import {ReferralProgram} from '../dist/referrals/program.js';
 import {randomBytes,createDecipheriv} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {Secret,TOTP} from 'otpauth';
@@ -45,7 +46,21 @@ async function signIn(id,credential,enroll=false){
 }
 try{
  await reset();await registerCompanyApplications(connection);await start();browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1400,height:1000}});page.on('pageerror',e=>errors.push(String(e)));page.on('request',r=>{if(!r.url().startsWith(origin)&&!r.url().startsWith('data:'))externalRequests.push(r.url().split('?')[0]);});page.setDefaultTimeout(10000);await signIn(owner.id,owner.token,true);await signIn(owner.id,owner.token);
- await page.getByRole('button',{name:'创建 User',exact:true}).click();const modal=page.getByRole('dialog');await modal.waitFor();for(const label of ['接入应用','订阅计划','初始积分'])assert.equal(await modal.getByText(label,{exact:true}).count(),0);await modal.getByText('一个公司账号可进入各个应用',{exact:false}).waitFor();await modal.getByRole('button',{name:'取消',exact:true}).click();checks.push('Original User dialog has no app, plan or initial-credit assignment; paid access remains separate.');
+ const member={subject:'demo-customer',code:'ABCD0123ABCD0123',source:null,joinedAt:Date.now()};
+ const program=new ReferralProgram(db);
+ await program.register(member);
+ await page.getByText('赠送订阅与用量管理',{exact:true}).click();
+ const gifts=page.locator('details.benefits');
+ await gifts.getByLabel('操作依据').fill('Synthetic demonstration grant');
+ await gifts.getByLabel('用户推荐码').fill(member.code);
+ await gifts.getByLabel('赠送月数').fill('2');
+ await gifts.getByRole('button',{name:'核对赠送'}).click();
+ await gifts.getByRole('button',{name:'确认操作'}).click();
+ await gifts.getByText(/已记录。请核对/).waitFor();
+ assert.ok((await program.profile(member.subject)).usage.some(u=>u.active&&u.kind==='complimentary'&&u.through>Date.now()+55*86400000));
+ await page.getByText('赠送订阅与用量管理',{exact:true}).click();
+ checks.push('Owner grants two calendar months to a registered account through the console.');
+ await page.getByRole('button',{name:'创建 User',exact:true}).click();const modal=page.getByRole('dialog');await modal.waitFor();for(const label of ['接入应用','订阅计划','初始积分'])assert.equal(await modal.getByText(label,{exact:true}).count(),0);await modal.getByText('一个公司账号可进入各个应用',{exact:false}).waitFor();await modal.getByRole('button',{name:'取消',exact:true}).click();await modal.waitFor({state:'hidden'});checks.push('Original User dialog has no app, plan or initial-credit assignment; paid access remains separate.');
  const createButton=page.getByRole('button',{name:'创建公司所有者',exact:true});
  await createButton.click();
  await page.getByLabel('新所有者账号',{exact:true}).fill('second-owner');

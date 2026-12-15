@@ -1,6 +1,6 @@
 import type { SubscriptionStateSnapshot } from './subscription'
 
-export type UserRole = 'developer' | 'admin' | 'agent' | 'enterprise'
+export type UserRole = 'developer' | 'admin' | 'enterprise'
 export type EnterpriseMemberRole = 'owner' | 'admin' | 'member'
 export type EnterpriseAccountRole = 'standalone' | 'mother' | 'child'
 

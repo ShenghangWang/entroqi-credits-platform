@@ -1,3 +1,4 @@
+import {applyReferrals,postReferrals} from '../referrals/settlement.js';
 import {createHash,randomUUID} from 'node:crypto';
 import type {Database,DatabaseClient} from '../db/pool.js';
 import {BadRequestError,ConflictError,NotFoundError} from '../domain/errors.js';
@@ -50,13 +51,24 @@ export class BundleService {
    if(reviewed.fingerprint!==expectedFingerprint)throw new ConflictError('Prices or bundle discount changed; review the new total');
    if(!reviewed.eligibleForSale||reviewed.validUntil<=this.now())throw new ConflictError('Discounted cost review is not eligible for sale');
    const at=this.now(),id=randomUUID(),commercial=new CommercialService(this.db,()=>at),lines:QuoteSnapshot[]=[];
+   const keys:string[]=[];
    for(const line of reviewed.lines){
     const lineKey=randomUUID(),quoted=await commercial.quoteInTransaction(c,{...who,application:line.application},'current',line.priceVersionId,lineKey,{id});
     if(lines.length&&(quoted.periodStart!==lines[0]!.periodStart||quoted.calendarAnchorDay!==lines[0]!.calendarAnchorDay))throw new ConflictError('Existing subscription dates differ; reconcile coverage before buying a bundle');
     const adjusted={...line,...quoted,amountMinor:line.amountMinor,expiresAt:Math.min(quoted.expiresAt,reviewed.validUntil)};
-    await c.query('update commercial_quotes set snapshot=$1,expires_at=$2 where id=$3',[adjusted,adjusted.expiresAt,adjusted.quoteId]);await finish(c,'quote-'+line.application,lineKey,adjusted);lines.push(adjusted);
+    keys.push(lineKey);lines.push(adjusted);
    }
-   const snapshot={...reviewed,quoteId:id,issuer:COMPANY_ISSUER,subject:who.subject,createdAt:at,expiresAt:Math.min(at+900000,reviewed.validUntil),periodStart:lines[0]!.periodStart,periodEnd:lines[0]!.periodEnd,lines};
+   const incentive=await applyReferrals(c,who.subject,id,at,Math.min(at+900000,reviewed.validUntil),chosen.intervalMonths,lines,lines[0]!.periodStart!,lines[0]!.calendarAnchorDay!);
+   for(const [i,line] of lines.entries()){
+    const item=incentive?.allocation.lines.find(l=>l.application===line.application);
+    if(item){
+      line.discountMinor=String(BigInt(String(line.discountMinor))+BigInt(item.discountMinor));
+      line.amountMinor=item.amountMinor;
+    }
+    await c.query('update commercial_quotes set snapshot=$1,expires_at=$2 where id=$3',[line,line.expiresAt,line.quoteId]);
+    await finish(c,'quote-'+line.application,keys[i]!,line);
+   }
+   const snapshot={...reviewed,...(incentive?{referral:incentive.referral,amountMinor:incentive.allocation.amountMinor,discountMinor:String(BigInt(reviewed.discountMinor)+BigInt(incentive.referral.discountMinor))}:{}),quoteId:id,issuer:COMPANY_ISSUER,subject:who.subject,createdAt:at,expiresAt:Math.min(at+900000,reviewed.validUntil),periodStart:lines[0]!.periodStart,periodEnd:lines[0]!.periodEnd,lines};
    await c.query('insert into bundle_quotes(id,issuer,subject,snapshot,expires_at) values($1,$2,$3,$4,$5)',[id,who.issuer,who.subject,snapshot,snapshot.expiresAt]);
    for(const line of lines)await c.query('insert into bundle_quote_items(bundle_quote_id,application,quote_id,list_amount_minor,discount_minor,amount_minor) values($1,$2,$3,$4,$5,$6)',[id,line.application,line.quoteId,line.listAmountMinor,line.discountMinor,line.amountMinor]);
    await finish(c,actor,key,snapshot);return snapshot;
@@ -93,6 +105,7 @@ export class VerifiedBundleSettlementWriter {
    }
    if(prior.length)await c.query('update bundle_payments set status=$1 where quote_id=$2',[status,q.quoteId]);
    else await c.query('insert into bundle_payments(quote_id,provider,payment_id,status) values($1,$2,$3,$4)',[q.quoteId,proof.provider,proof.paymentId,status]);
+   await postReferrals(c,q.quoteId,q.amountMinor,status,proof.paidAt,proof.provider);
    const response={quoteId:q.quoteId,status,grants};
    const eventKey=createHash('sha256').update(proof.provider+':'+proof.eventId).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5');
    await finish(c,'bundle-settlement',eventKey,response);return response;

@@ -1,3 +1,5 @@
+import {Benefits} from '../referrals/benefits.js';
+import {DomainError} from '../domain/errors.js';
 import {backOfficeFeatures} from './capabilities.js';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
@@ -10,7 +12,6 @@ import { BackOfficeData, operatorUser, roleOf } from './data.js';
 import { registerOwnerRecoveryRoutes } from './owner-recovery-routes.js';
 import { registerBackOfficePricing } from './pricing-routes.js';
 import { registerAdministrationRoutes } from './administration-routes.js';
-import { getCommissionPolicy } from './commission-policy.js';
 import { operatorFingerprint, StaffLoginThrottle, type OperatorSource } from './operator-source.js';
 import { enrolledStaffFactor, isStaffOrigin, type StaffTotp } from './staff-totp.js';
 
@@ -42,7 +43,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   const data = new BackOfficeData(db);
   const verified = new WeakMap<FastifyRequest, PlatformOperator>();
   const sessionFactors = new WeakMap<FastifyRequest, string>();
-  const features = (op: PlatformOperator) => ({ ...backOfficeFeatures(agentsEnabled), canCreateOwner: Boolean(source.managed && totp?.canInvite(op)) });
+  const features = (op: PlatformOperator) => ({ ...backOfficeFeatures(), canCreateOwner: Boolean(source.managed && totp?.canInvite(op)) });
   const snapshots = new WeakMap<FastifyRequest, PlatformOperator[]>();
   const throttle = new StaffLoginThrottle();
   const caller = (request: FastifyRequest) => verified.get(request);
@@ -50,7 +51,6 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   const sessionDuration = 30 * 60 * 1000;
   const cookieName = totp ? '__Host-entroqi_credits_staff' : 'entroqi_credits_staff';
   const sessionCookie = (request: FastifyRequest) => request.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))?.slice(cookieName.length + 1);
-  const agentsEnabled = process.env.CREDITS_AGENT_WORKFLOWS_ENABLED === 'true';
   const directory = process.env.CREDITS_CONSOLE_DIRECTORY ? resolve(process.env.CREDITS_CONSOLE_DIRECTORY) : '';
   let consoleAssets:ConsoleAssets|undefined;
   // Await construction directly, before registering any request handlers.
@@ -66,7 +66,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     const current = document.operators;
     snapshots.set(request, current);
     const operator = current.find(item => item.id === session.operator.id && operatorFingerprint(item) === operatorFingerprint(session.operator));
-    if (!operator || roleOf(operator) === 'agent' && !agentsEnabled ||
+    if (!operator || !['developer','admin'].includes(roleOf(operator)) ||
         totp && (!session.factor || enrolledStaffFactor(document, operator.id) !== session.factor)) { sessions.delete(key); return undefined; }
     if (session.factor) sessionFactors.set(request, session.factor);
     verified.set(request, operator); return operator;
@@ -117,7 +117,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     try { operators = await source.read(); } catch { sessions.clear(); return reply.code(503).send({ code: 'STAFF_CREDENTIALS_UNAVAILABLE', message: '后台凭证暂不可用，请联系授权运维。' }); }
     const submittedHash = hash(password);
     const operator = operators.find(item => timingSafeEqual(hash(item.token), submittedHash) && item.id === username);
-    if (!operator || roleOf(operator) === 'agent' && !agentsEnabled || operator.readOnlyReviewer && !totp) return denied();
+    if (!operator || !['developer','admin'].includes(roleOf(operator)) || operator.readOnlyReviewer && !totp) return denied();
     for (const [key, session] of sessions) if (session.expiresAt <= Date.now()) sessions.delete(key);
     if (!enrollment && sessions.size >= 100) return reply.code(429).send({ message: '后台会话已达上限，请稍后重试。' });
     let factor: string | undefined;
@@ -165,21 +165,36 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   });
   app.get('/api/v1/credits/admin/overview', { preHandler: guard }, (request, reply) => execute(() => data.overview(caller(request)!), reply));
   app.get('/api/v1/platform/dashboard', { preHandler: guard }, (request, reply) => execute(() => data.dashboard(caller(request)!), reply));
-  app.get('/api/v1/platform/agents', { preHandler: guard }, (request, reply) => execute(async () => ({ items: await data.agents(caller(request)!) }), reply));
-  app.get('/api/v1/platform/admin-policy-overrides', { preHandler: guard }, request => wrap({ items: roleOf(caller(request)!) === 'agent' ? [] : scopedStaff(request).filter(item => item.role === 'admin').map(item => ({ ...operatorUser(item), userId: item.id, developerAllowsCreateUsers: false, developerAllowsCreateAgents: agentsEnabled, effectiveCanCreateUsers: false, effectiveCanCreateAgents: false })) }));
-  app.get('/api/v1/platform/agent-policy-overrides', { preHandler: guard }, request => wrap({ items: scopedStaff(request).filter(item => item.role === 'agent' && (roleOf(caller(request)!) !== 'agent' || item.id === caller(request)!.id)).map(item => ({ ...operatorUser(item), userId: item.id, applications: item.applications, commissionRate: 0, developerAllowsCreateUsers: false, developerDisabledCreateUsers: !agentsEnabled, effectiveCanCreateUsers: false })) }));
+  app.get('/api/v1/platform/admin-policy-overrides', { preHandler: guard }, request => wrap({ items: scopedStaff(request).filter(item => item.role === 'admin').map(item => ({ ...operatorUser(item), userId: item.id, developerAllowsCreateUsers: false, effectiveCanCreateUsers: false })) }));
   app.get('/api/v1/platform/developer-accounts', { preHandler: guard }, request => wrap({ items: roleOf(caller(request)!) === 'developer' ? scopedStaff(request).filter(item => roleOf(item) === 'developer').map(item => ({ ...operatorUser(item), userId: item.id, status: 'active' })) : [] }));
-  app.get('/api/v1/platform/commission-policy', { preHandler: guard }, () => wrap({ ...getCommissionPolicy(), enabled: agentsEnabled, notes: [...getCommissionPolicy().notes, '代理商机制为可选功能；公司用户可自行注册。旧费率是保留的模板，不代表已启用的公司收费政策。'] }));
-  app.get('/api/v1/platform/settlement-applications', { preHandler: guard }, () => wrap({ items: [], enabled: agentsEnabled }));
   app.get('/api/v1/platform/subscription-plans', { preHandler: guard }, () => wrap({ items: [] }));
-  app.get('/api/v1/platform/agent/overview', { preHandler: guard }, request => wrap({ agent: { ...operatorUser(caller(request)!), userId: caller(request)!.id, applications: caller(request)!.applications }, metrics: { customerCount: 0, activeLeadCount: 0, previewCommissionPoints: 0, draftSettlementCount: 0, openTicketCount: 0 }, customers: [], leads: [], commissionPreviews: [], settlementBills: [], materials: [], tickets: [], enabled: agentsEnabled }));
   app.get<{ Querystring: { page?: string; pageSize?: string; applicationCode?: string } }>('/api/v1/platform/transactions', { preHandler: guard }, (request, reply) => {
     const { page = '1', pageSize = '20', applicationCode } = request.query;
     if (!/^\d{1,5}$/.test(page) || Number(page) < 1 || !/^\d{1,3}$/.test(pageSize) || Number(pageSize) < 1 || Number(pageSize) > 100 || applicationCode && !caller(request)!.applications.includes(applicationCode)) return reply.code(400).send({ message: '无效的分页或应用范围。' });
     return execute(() => data.ledger(caller(request)!, Number(page), Number(pageSize), applicationCode), reply);
   });
-  app.get('/api/v1/platform/agent/transactions', { preHandler: guard }, (request, reply) => execute(async () => ({ ...(await data.ledger(caller(request)!)), agent: { ...operatorUser(caller(request)!), userId: caller(request)!.id } }), reply));
   registerAdministrationRoutes(app,db,source,{guard,caller,sameOrigin,headers:common,sessionFactor:r=>sessionFactors.get(r)},totp);
+  const benefits=new Benefits(db);
+  const benefitPath='/api/v1/platform/subscription-benefits';
+  const handleBenefits=async(operation:()=>Promise<unknown>,reply:FastifyReply)=>{
+    try{return wrap(await operation())}
+    catch(err){
+      if(err instanceof DomainError)return reply.code(err.code==='forbidden'?403:err.code==='conflict'?409:400).send({message:err.message});
+      return reply.code(503).send({message:'订阅管理暂不可用。'});
+    }
+  };
+  app.get(benefitPath,{preHandler:guard},(req,reply)=>handleBenefits(()=>benefits.dashboard(caller(req)!,scopedStaff(req)),reply));
+  app.post<{Body:Parameters<Benefits['change']>[2]}>(benefitPath,{preHandler:guard,bodyLimit:4096,schema:{body:{
+    type:'object',required:['kind','reason','idempotencyKey','application','revision'],additionalProperties:false,
+    properties:{kind:{enum:['limits','delegate','gift']},reason:{type:'string',minLength:5,maxLength:400},
+      application:{type:'string'},idempotencyKey:{type:'string',format:'uuid'},revision:{type:'integer',minimum:0},
+      code:{type:'string',pattern:'^[0-9A-F]{16}$'},months:{type:'integer',minimum:1,maximum:24},
+      enabled:{type:'boolean'},admin:{type:'string'},limits:{type:'object',additionalProperties:false,
+        required:['monthly','shareBps','demo','storageMiB','storageRate'],properties:{monthly:{type:'integer'},shareBps:{type:'integer'},demo:{type:'integer'},storageMiB:{type:'integer'},storageRate:{type:'integer'}}}}
+  }}},(req,reply)=>{
+    if(!sameOrigin(req))return reply.code(403).send({message:'来源校验失败。'});
+    return handleBenefits(()=>benefits.change(caller(req)!,scopedStaff(req),req.body),reply);
+  });
   registerBackOfficePricing(app,db,{guard,caller,sameOrigin,headers:common});
   app.post<{Body:Record<string,unknown>}>('/api/v1/platform/users',{preHandler:guard,bodyLimit:4096},(request,reply)=>{
     if(!sameOrigin(request))return reply.code(403).send({message:'来源校验失败。'});

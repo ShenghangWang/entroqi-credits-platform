@@ -19,11 +19,12 @@ export function validateRule(value:BundleRule,now:number):BundleRule{
  if(!value||Object.keys(value).sort().join(',')!=='applications,available,discountBps,evidenceNote,intervalMonths,label,validUntil'||!Number.isInteger(value.discountBps)||value.discountBps<0||value.discountBps>9900||typeof value.available!=='boolean'||typeof value.label!=='string'||!value.label.trim()||value.label.length>160||typeof value.evidenceNote!=='string'||value.evidenceNote.trim().length<10||value.evidenceNote.length>2000||!Number.isSafeInteger(value.validUntil)||value.validUntil<0||value.validUntil>now+366*86400000||value.available&&value.validUntil<=now)throw new BadRequestError('Invalid bundle discount, expiry or review evidence');
  return {...structuredClone(value),...selection(value.applications,value.intervalMonths)};
 }
-export function allocateDiscount(lines:readonly {application:string;amountMinor:string}[],bps:number){
- if(!Number.isInteger(bps)||bps<0||bps>9900||!lines.length||new Set(lines.map(l=>l.application)).size!==lines.length||lines.some(l=>!/^[1-9]\d{0,15}$/.test(l.amountMinor)))throw new BadRequestError('Invalid exact-money allocation');
+export function allocateDiscount(lines:readonly {application:string;amountMinor:string}[],bps:number,months=1){
+ const scale=10000n*BigInt(months);
+ if(!Number.isInteger(months)||months<1||months>24||!Number.isInteger(bps)||bps<0||bps>9900*months||!lines.length||new Set(lines.map(l=>l.application)).size!==lines.length||lines.some(l=>!/^[1-9]\d{0,15}$/.test(l.amountMinor)))throw new BadRequestError('Invalid exact-money allocation');
  const sorted=[...lines].sort((a,b)=>a.application<b.application?-1:a.application>b.application?1:0),total=sorted.reduce((n,l)=>n+BigInt(l.amountMinor),0n);
  if(total>BigInt(Number.MAX_SAFE_INTEGER))throw new BadRequestError('Bundle exceeds supported money range');
- const discount=total*BigInt(bps)/10000n,parts=sorted.map(l=>({...l,off:BigInt(l.amountMinor)*BigInt(bps)/10000n,remainder:BigInt(l.amountMinor)*BigInt(bps)%10000n}));
+ const discount=total*BigInt(bps)/scale,parts=sorted.map(l=>({...l,off:BigInt(l.amountMinor)*BigInt(bps)/scale,remainder:BigInt(l.amountMinor)*BigInt(bps)%scale}));
  let remaining=discount-parts.reduce((n,l)=>n+l.off,0n);
  for(const p of [...parts].sort((a,b)=>a.remainder===b.remainder?(a.application<b.application?-1:a.application>b.application?1:0):a.remainder>b.remainder?-1:1)){if(remaining===0n)break;p.off++;remaining--;}
  return {subtotalMinor:total.toString(),discountMinor:discount.toString(),amountMinor:(total-discount).toString(),lines:parts.map(p=>{const paid=BigInt(p.amountMinor)-p.off;if(paid<1n)throw new ConflictError('Discount leaves an unsupported zero-price line');return {application:p.application,listAmountMinor:p.amountMinor,discountMinor:p.off.toString(),amountMinor:paid.toString()};})};
