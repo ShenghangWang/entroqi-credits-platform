@@ -54,6 +54,10 @@ Before a paid API is introduced, derive app/payer from the authenticated scope; 
 
 Delivery remains the [B01–B07 commercial queue](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/commercial/billing-delivery.md), with the existing [B03/B05 hardening spec](tasks/B03-B05-lifecycle-financial-hardening.md). Catalog/payment/refund/entitlement/storage/worker/provider/race/restore gates are still open. Free local Simulation work must remain available through billing outages.
 
+## Staff pricing history
+
+`GET /api/v1/platform/pricing/products` returns every authorized product with its four periods in display order, including unpublished revisions. The endpoint can read products concurrently. Within each product, read one period at a time so that two simultaneous full-catalog requests fit a two-connection pool with eight queued operations. Keep the existing authorization, bounded queue and complete response on success. Never present a failed read as an empty price history.
+
 ## Referral rewards and direct commissions
 
 The company identity authority alone can post a durable first-registration event to the private referral API. A code identifies its owner across applications. Assigning a code to an existing identity cannot attach a referrer later. No email, phone, password or referral tree crosses this boundary. Use a separate referral credential. Closure invalidates the code.

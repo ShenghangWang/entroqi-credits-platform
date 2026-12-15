@@ -62,6 +62,8 @@ Native service defaults to HOST=127.0.0.1. Canonical deploy Compose explicitly s
 
 ## Private pricing and expense console
 
+When qualifying the staff console, match its actual connection limit. Check [pricing history](integration-contract.md#staff-pricing-history) with two concurrent full reads on a two-connection pool, then verify **定价与收费方案 → 管理产品 → 价格修订与发布记录 → 载入编辑**. Unpublished revisions appear in history while the public price remains unset. A 503 and an empty picker indicate a read failure. Preserve the drafts and check the bounded queue before changing pool sizes or database grants.
+
 Apply migration000012 after a stopped backup, with the existing repeated-migration checks. Configure `CREDITS_PRICING_OPERATORS` as an array of dedicated staff identities, for example `{ "id":"owner", "token":"REPLACE_WITH_A_PRIVATE_43_CHARACTER_OR_LONGER_URL_SAFE_TOKEN", "applications":["simulation"], "permissions":["read","write","publish"] }`. Wrap the object in an array. This deliberately invalid placeholder must be replaced with a unique random value. The operator credential must differ from all application/identity credentials. Prefer one staff identity per person; rotating a token preserves its operator ID/audit history. The console is absent when the array is empty.
 
 Keep port3100 loopback-only. Open `/v1/pricing` through an authorized local connection or SSH tunnel; do not expose it through the public simulation proxy. Enter the dedicated pricing token in the internal console. It remains in page memory and request headers, not browser storage or HTML. Application/identity service credentials never belong in that UI. Read-only, edit and publish permissions and application scopes are enforced on the server; no body role/actor is trusted.

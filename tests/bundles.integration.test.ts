@@ -107,6 +107,29 @@ it('serializes simultaneous bundle and single purchases, preserves aligned renew
  now+=1000;const next=await bundle().quote(who(),selected(),p.fingerprint,randomUUID());expect(next.periodStart).toBe(a.periodEnd);await bundleWriter().apply(bundlePayment(next));
  expect((await db.query('select * from commercial_subscription_terms')).rows).toHaveLength(4);
 });
+it('serves overlapping pricing requests on a two-connection staff pool without losing draft histories',async()=>{
+ const amounts=['49.00','39.00','39.00'];
+ for(const [index,price] of amounts.entries())await draft(index,1,price,0);
+ const small=createDatabase({...env,mysql:{...env.mysql,connectionLimit:2}});
+ const app=await buildPrivateApp(small,credentials,[],[owner]);
+ try{
+  const url='/api/v1/platform/pricing/products';
+  expect((await app.inject({method:'GET',url})).statusCode).toBe(401);
+  const login=await app.inject({method:'POST',url:'/api/v1/auth/login',headers:{origin:'http://127.0.0.1:3100'},payload:{username:owner.id,password:owner.token}});
+  const cookie=login.cookies.map(c=>c.name+'='+c.value).join('; ');
+  const load=()=>app.inject({method:'GET',url,headers:{cookie}});
+  for(const response of await Promise.all([load(),load()])){
+   expect(response.statusCode).toBe(200);
+   const {products}=response.json<{data:{products:Awaited<ReturnType<SubscriptionCatalog['history']>>[]}}>().data;
+   expect(products.map(p=>p.productCode)).toEqual(companyApplications.map(a=>a.priceProductCode));
+   for(const [index,product] of products.entries()){
+    expect(product.plans.map(p=>p.months)).toEqual([1,3,12,24]);
+    expect(product.plans.every(p=>p.history.publishedPriceId===null)).toBe(true);
+    expect(product.plans.map(p=>p.history.versions.map(v=>v.price))).toEqual([[amounts[index]],[],[],[]]);
+   }
+  }
+ }finally{await app.close();await small.close()}
+});
 it('enforces private capability, staff scopes, origin and action shape through actual HTTP routes',async()=>{
  await setup();const app=await buildPrivateApp(db,credentials,[],[owner]);
  try{
