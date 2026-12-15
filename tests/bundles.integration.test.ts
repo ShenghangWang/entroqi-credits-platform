@@ -359,6 +359,19 @@ it('rejects legacy rates and overrides that would bypass customer eligibility',(
   expect((await p.profile(member.subject)).commissionBps).toBe(0);
   expect((await db.query('select user_id from agent_profiles')).rows).toHaveLength(0);
 }));
+it('keeps fee reserves and the approved margin on the full customer charge after a commission',()=>reviewedFixture(async()=>{
+  const p=program(),ref=await eligibleReferrer(),buyer=signUp(ref.code);
+  await p.register(buyer);
+  const who=await customer(buyer.subject),offer=await publish(0,1,'30.00');
+  // 3000 fen less 600 direct costs, 30 fee reserve, and 600 commission
+  // yields 1770, below 60% of 3000. A floor on the net 2400 would pass.
+  await expect(service().quote(who(),'v1',offer.id,randomUUID())).rejects.toThrow(/cost review/);
+  await p.update(owner.id,setting('member-'+ref.code,1900));
+  const accepted=await service().quote(who(),'v1',offer.id,randomUUID());
+  expect(accepted.amountMinor).toBe('3000');
+  await writer().apply(payment(accepted));
+  expect((await p.profile(ref.subject)).commissionMinor).toBe('570');
+}));
 it('accrues once per aggregate sale, freezes individual rates and reverses once',()=>reviewedFixture(async()=>{
   await setup();
   const p=program(),ref=await eligibleReferrer(),scope='member-'+ref.code;

@@ -29,9 +29,17 @@ export function allocateDiscount(lines:readonly {application:string;amountMinor:
  for(const p of [...parts].sort((a,b)=>a.remainder===b.remainder?(a.application<b.application?-1:a.application>b.application?1:0):a.remainder>b.remainder?-1:1)){if(remaining===0n)break;p.off++;remaining--;}
  return {subtotalMinor:total.toString(),discountMinor:discount.toString(),amountMinor:(total-discount).toString(),lines:parts.map(p=>{const paid=BigInt(p.amountMinor)-p.off;if(paid<1n)throw new ConflictError('Discount leaves an unsupported zero-price line');return {application:p.application,listAmountMinor:p.amountMinor,discountMinor:p.off.toString(),amountMinor:paid.toString()};})};
 }
-export function discountedLineEligible(draft:DraftPrice,version:string,amountMinor:string,now:number){
+export function discountedLineEligible(draft:DraftPrice,version:string,amountMinor:string,now:number,commissionBps=0){
+ if(draft.validUntil<=now||!Number.isSafeInteger(commissionBps)||commissionBps<0||commissionBps>10000)return false;
  const n=BigInt(amountMinor), retailPrice=String(n/100n)+'.'+String(n%100n).padStart(2,'0');
- return draft.validUntil>now && reviewCostScenario({...draft.scenario,retailPrice},version,draft.validUntil,now).eligibleForSale;
+ // Fees and the approved contribution target both use what the customer pays.
+ // Reserve each line upward so a bundle always covers its single aggregate commission.
+ const assessment=reviewCostScenario({...draft.scenario,retailPrice},version,draft.validUntil,now);
+ if(!assessment.eligibleForSale)return false;
+ if(!commissionBps)return true;
+ const reserved=(n*BigInt(commissionBps)+9999n)/10000n;
+ const remaining=moneyMinorUnits(assessment.review.contribution)-reserved;
+ return remaining*10000n>=n*BigInt(assessment.review.targetMarginBps);
 }
 export interface BundleReviewInput {
  applications:string[];

@@ -58,9 +58,8 @@ export async function applyReferrals(c:DatabaseClient, subject:string, id:string
   if(reward && allocation.discountMinor==='0')throw new ConflictError('Discount below the minimum currency unit');
   if(reward||bps)for(const line of lines){
     const price=allocation.lines.find(l=>l.application===line.application)!;
-    const net=BigInt(price.amountMinor)*(10000n-BigInt(bps))/10000n;
     const draft=(await c.query<{payload:DraftPrice|string}>('select payload from pricing_versions where id=$1 for share',[line.priceVersionId])).rows[0];
-    if(!draft||net<=0n||!discountedLineEligible(decode(draft.payload),line.priceVersionId,String(net),at))
+    if(!draft||!discountedLineEligible(decode(draft.payload),line.priceVersionId,price.amountMinor,at,bps))
       throw new ConflictError('Referral terms need a new cost review');
   }
   await c.query(`insert into referral_quotes(quote_id,buyer,reward_subject,payee_id,commission_bps,reward_count,member_revision,invite_source,invite_revision,referrer_code,safety_days,earning_clearance,personal_revision)
