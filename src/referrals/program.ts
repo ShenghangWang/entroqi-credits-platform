@@ -8,6 +8,7 @@ import { action, finish } from '../pricing/bundle-rules.js';
 
 import {atRegistration,eligibility} from './decisions.js';
 import {createMappedWallet} from '../customer/create-wallet.js';
+import {policyWrite} from './policy-write.js';
 import {logBenefit} from './audit.js';
 import { statement } from './payouts.js';
 export type Registration = {subject:string; code:string; source:string|null; joinedAt:number};
@@ -58,7 +59,7 @@ export class ReferralProgram {
     if(!/^(discount|member-rate|member-[0-9A-F]{16})$/.test(scope)||!Number.isInteger(bps)||bps<0||bps>9900||
        !Number.isSafeInteger(expectedRevision)||expectedRevision<0||typeof reason!=='string'||reason.trim().length<5||
        reason.length>400||reviewed!==true) throw new BadRequestError('请核对费率、变更原因和利益冲突声明。');
-    return this.db.withTransaction(async c=>{
+    return policyWrite(this.db,async c=>{
       const prior=await action(c,actor,idempotencyKey,{kind:'referral-policy',change});
       if(prior)return prior;
       if(scope==='member-rate'&&bps===0)throw new BadRequestError('默认佣金比例必须大于零。');
@@ -67,7 +68,7 @@ export class ReferralProgram {
         if(!rows.rows.length)throw new ForbiddenError('仅可为有佣金资格的用户单独设置费率。');
       }
       const revision=expectedRevision+1;
-      const current=(await c.query<{revision:number}>('select revision from referral_policies where scope_key=$1 order by revision desc limit 1 for update',[scope])).rows[0];
+      const current=(await c.query<{revision:number}>('select revision from referral_policies where scope_key=$1 order by revision desc limit 1 for share',[scope])).rows[0];
       if((current?.revision??0)!==expectedRevision)throw new ConflictError('费率已变更，请刷新后核对。');
       await c.query('insert into referral_policies(scope_key,revision,bps,actor,reason,effective_ms) values($1,$2,$3,$4,$5,$6)',[scope,revision,bps,actor,reason.trim(),this.now()]);
       const result={scope,bps,revision};

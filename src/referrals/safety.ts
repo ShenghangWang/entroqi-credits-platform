@@ -1,21 +1,22 @@
 import type {Database,DatabaseClient} from '../db/pool.js';
 import {BadRequestError,ConflictError} from '../domain/errors.js';
 import {action,decode,finish} from '../pricing/bundle-rules.js';
+import {policyWrite} from './policy-write.js';
 import {logBenefit} from './audit.js';
 
-export async function safetyPeriod(c:DatabaseClient,at=Number.MAX_SAFE_INTEGER,edit=false){
+export async function safetyPeriod(c:DatabaseClient,at=Number.MAX_SAFE_INTEGER){
   const row=(await c.query<{revision:number;payload:string|{days:number}}>(`select revision,payload from benefit_controls
-    where scope_key='referral-hold' and recorded_ms<=$1 order by revision desc limit 1 `+(edit?'for update':'for share'),[at])).rows[0];
+    where scope_key='referral-hold' and recorded_ms<=$1 order by revision desc limit 1 for share`,[at])).rows[0];
   return {revision:row?.revision??0,days:row?decode<{days:number}>(row.payload).days:7};
 }
 
 export async function setSafetyPeriod(db:Database,actor:string,input:{days:number;revision:number;reason:string;idempotencyKey:string;confirmed:boolean}){
   if(!Number.isInteger(input.days)||input.days<7||input.days>365||input.confirmed!==true||
       input.reason.trim().length<5||input.reason.length>300)throw new BadRequestError('请核对安全期和调整依据。');
-  return db.withTransaction(async c=>{
+  return policyWrite(db,async c=>{
     const prior=await action(c,actor,input.idempotencyKey,{kind:'safety',input});
     if(prior)return prior;
-    const current=await safetyPeriod(c,Number.MAX_SAFE_INTEGER,true);
+    const current=await safetyPeriod(c);
     if(current.revision!==input.revision)throw new ConflictError('请刷新安全期设置。');
     const change={days:input.days,revision:input.revision+1};
     await c.query(`insert into benefit_controls(scope_key,revision,actor,reason,payload,recorded_ms)

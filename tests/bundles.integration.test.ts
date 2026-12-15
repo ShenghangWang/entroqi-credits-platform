@@ -430,7 +430,9 @@ it('holds verified commission, settles only once, offsets refunds and cancels st
   clear.id=randomUUID();clear.amountMinor='980';
   await payout.request(ref.subject,clear.id);
   await expect(payout.clear(owner.id,{...clear,amountMinor:'10'})).rejects.toThrow();
-  expect(await payout.clear(owner.id,clear)).toEqual(await payout.clear(owner.id,clear));
+  const [cleared,replay]=await Promise.all([payout.clear(owner.id,clear),payout.clear(owner.id,clear)]);
+  expect(replay).toEqual(cleared);
+  expect((await db.query("select event_id from staff_audit_events where action='commission.cleared'")).rows).toHaveLength(1);
   expect((await p.profile(ref.subject)).availableMinor).toBe('0');
   await writer().apply({...first,state:'refunded',eventId:randomUUID()});
   expect((await p.profile(ref.subject)).availableMinor).toBe('-980');
@@ -536,6 +538,27 @@ function switches(){
   }
   return {master,override,decisions:service};
 }
+it('accepts one revision and one audit event for each pair of competing policy edits',()=>reviewedFixture(async()=>{
+  async function oneWinner(changes:Promise<unknown>[]){
+    const results=await Promise.allSettled(changes);
+    expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+    expect(results.find(r=>r.status==='rejected')).toMatchObject({reason:{code:'conflict'}});
+  }
+  const decisions=switches().decisions;
+  const reviews=await Promise.all(['first','second'].map(reason=>decisions.preview(owner.id,{
+    kind:'members',enabled:true,revision:0,reason,
+  })));
+  await oneWinner(reviews.map(r=>decisions.confirm(owner.id,r.id)));
+  await oneWinner([700,900].map(bps=>program().update(owner.id,setting('discount',bps))));
+  await oneWinner([10,14].map(days=>setSafetyPeriod(db,owner.id,{
+    days,confirmed:true,revision:0,reason:reviewReason,idempotencyKey:randomUUID(),
+  })));
+  const {rows}=await db.query('select action,count(*) n from staff_audit_events group by action order by action');
+  expect(rows.map(r=>[r.action,Number(r.n)])).toEqual([['commission.hold',1],['commission.members',1],['referral.rate',1]]);
+  expect((await decisions.list()).master.revision).toBe(1);
+  expect((await db.query('select id from referral_reviews where confirmed_ms is not null')).rows).toHaveLength(1);
+}));
+
 it('requires two authorized steps, invalidates stale previews and resets all direct code overrides in either direction',()=>reviewedFixture(async()=>{
   const p=program(),a=signUp(),b=signUp(a.code),c=signUp(b.code);
   for(const record of [a,b,c])await p.register(record);

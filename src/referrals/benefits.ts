@@ -1,3 +1,4 @@
+import {policyWrite} from './policy-write.js';
 import {logBenefit} from './audit.js';
 import {randomUUID} from 'node:crypto';
 import {Decimal} from 'decimal.js';
@@ -22,9 +23,9 @@ export const isOwner=(op:PlatformOperator)=>(op.role??'developer')==='developer'
 const permission=(application:string,id:string)=>'gift/'+application+'/'+id;
 const policy=(application:string)=>'budget/'+application;
 const valid=(n:number,max:number)=>Number.isSafeInteger(n)&&n>=0&&n<=max;
-async function control<T>(c:DatabaseClient,scope:string,fallback:T,at=Number.MAX_SAFE_INTEGER,editing=false){
+async function control<T>(c:DatabaseClient,scope:string,fallback:T,at=Number.MAX_SAFE_INTEGER){
   const r=(await c.query<{payload:T|string;revision:number}>(`select payload,revision from benefit_controls
-    where scope_key=$1 and recorded_ms<=$2 order by revision desc limit 1 `+(editing?'for update':'for share'),[scope,at])).rows[0];
+    where scope_key=$1 and recorded_ms<=$2 order by revision desc limit 1 for share`,[scope,at])).rows[0];
   return {revision:r?.revision??0,value:r?decode<T>(r.payload):fallback};
 }
 async function canGrant(c:DatabaseClient,op:PlatformOperator,application:string){
@@ -68,7 +69,7 @@ export class Benefits {
     if(!op.applications.includes(application)||!companyApplications.some(a=>a.application===application)||op.readOnlyReviewer||
        (!isOwner(op)&&input.kind!=='gift'))throw new ForbiddenError('无此权限。');
     if(!valid(revision,2147483646)||typeof reason!=='string'||reason.trim().length<5||reason.length>400)throw new BadRequestError('请填写操作依据。');
-    return this.db.withTransaction(async c=>{
+    return policyWrite(this.db,async c=>{
       if(!await canGrant(c,op,application))throw new ForbiddenError('无赠送权限。');
       const replay=await action(c,op.id,idempotencyKey,{feature:'benefits',input});
       if(replay)return replay;
@@ -79,11 +80,13 @@ export class Benefits {
         if(revision!==limits.revision)throw new ConflictError('赠送预算已更改。');
         const subject=(await c.query<{subject:string}>('select subject from referral_members where code=$1 and closed=0 for update',[input.code])).rows[0]?.subject;
         if(!subject)throw new BadRequestError('找不到有效账号。');
-        const customer=(await c.query<{status:string}>('select u.status from customer_external_identities e join users u on u.id=e.user_id where e.issuer=$1 and e.subject=$2 for update',[COMPANY_ISSUER,subject])).rows[0];
+        // Gifts serialize on the member row above. Hold payment and identity
+        // rows for reading until the grant commits without taking write rights.
+        const customer=(await c.query<{status:string}>('select u.status from customer_external_identities e join users u on u.id=e.user_id where e.issuer=$1 and e.subject=$2 for share',[COMPANY_ISSUER,subject])).rows[0];
         if(customer&&customer.status!=='active')throw new ConflictError('账号不可用。');
         const paid=(await c.query<{period_end:number;calendar_anchor_day:number}>(`select s.period_end,s.calendar_anchor_day from commercial_subscription_terms s
           join commercial_grants g on g.id=s.grant_id where s.application=$1 and s.issuer=$2 and s.subject=$3
-          and g.status='active' and s.period_end>$4 order by s.period_end desc limit 1 for update`,[application,COMPANY_ISSUER,subject,now])).rows[0];
+          and g.status='active' and s.period_end>$4 order by s.period_end desc limit 1 for share`,[application,COMPANY_ISSUER,subject,now])).rows[0];
         const gift=await giftTerm(c,subject,application,now);
         const start=Math.max(now,Number(paid?.period_end??0),gift?.periodEnd??0);
         const anchor=gift?.periodEnd===start?gift.anchor:paid&&Number(paid.period_end)===start?Number(paid.calendar_anchor_day):new Date(start).getUTCDate();
@@ -91,7 +94,7 @@ export class Benefits {
         for(let i=0;i<input.months;i++)end=calendarPeriodEnd(end,1,anchor);
         const pending=await c.query(`select q.id from commercial_quotes q left join commercial_grants g on g.quote_id=q.id
           left join alipay_subscription_orders o on o.quote_id=coalesce(convert(json_unquote(json_extract(q.snapshot,'$.bundleQuoteId')) using ascii) collate ascii_bin,q.id)
-          where q.issuer=$1 and q.subject=$2 and q.application=$3 and g.id is null and (q.expires_at>$4 or o.status<>'closed') limit 1 for update`,[COMPANY_ISSUER,subject,application,now]);
+          where q.issuer=$1 and q.subject=$2 and q.application=$3 and g.id is null and (q.expires_at>$4 or o.status<>'closed') limit 1 for share`,[COMPANY_ISSUER,subject,application,now]);
         if(pending.rows.length)throw new ConflictError('请先核对待支付订单或等待报价到期。');
         const result={id:randomUUID(),start,end,credits:limits.value.demo};
         await c.query(`insert into benefit_terms(id,subject,application,kind,starts,ends,anchor_day,months,credits,storage_mib,storage_rate,actor,reason,recorded_ms)
@@ -110,7 +113,7 @@ export class Benefits {
         if(!v||!valid(v.monthly,100000)||!valid(v.demo,100000)||!valid(v.storageMiB,1048576)||!valid(v.storageRate,100000)||!valid(v.shareBps,5000))throw new BadRequestError('预算超出允许范围。');
         scope=policy(application);value=v;
       }else throw new BadRequestError('未知操作。');
-      if((await control(c,scope,null,Number.MAX_SAFE_INTEGER,true)).revision!==revision)throw new ConflictError('设置已更改，请刷新核对。');
+      if((await control(c,scope,null)).revision!==revision)throw new ConflictError('设置已更改，请刷新核对。');
       await c.query('insert into benefit_controls(scope_key,revision,actor,reason,payload,recorded_ms) values($1,$2,$3,$4,$5,$6)',[scope,revision+1,op.id,reason.trim(),JSON.stringify(value),now]);
       await logBenefit(c,op.id,'subscription.'+input.kind,input.kind==='delegate'?input.admin:application,reason,{application,value,revision:revision+1});
       const result={revision:revision+1};await finish(c,op.id,idempotencyKey,result);

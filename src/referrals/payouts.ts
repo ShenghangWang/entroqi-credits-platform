@@ -4,8 +4,11 @@ import {logBenefit} from './audit.js';
 import {COMPANY_ISSUER} from '../company/registry.js';
 
 
-async function lockPayee(c:DatabaseClient,payee:string){
-  if(!(await c.query(`select id from users where id=$1 and status='active' for update`,[payee])).rows.length)
+// Requests and refund writers serialize on the payee. Staff clearing holds
+// the payee stable against those writers and locks the specific request below.
+async function lockPayee(c:DatabaseClient,payee:string,operation:'request'|'clear'){
+  const lock=operation==='request'?'for update':'for share';
+  if(!(await c.query(`select id from users where id=$1 and status='active' `+lock,[payee])).rows.length)
     throw new ForbiddenError('Payee unavailable');
 }
 export async function statement(c:DatabaseClient,payee:string,now:number){
@@ -43,7 +46,7 @@ export class Payouts {
       const payee=(await c.query<{id:string}>(`select cast(e.user_id as char) id from customer_external_identities e
         join referral_members m on m.subject=e.subject where e.subject=$1 and issuer=$2 and m.closed=0 for update`,[subject,COMPANY_ISSUER])).rows[0];
       if(!payee?.id)throw new ForbiddenError('Payee unavailable');
-      await lockPayee(c,payee.id);
+      await lockPayee(c,payee.id,'request');
       const prior=(await c.query('select id from commission_requests where payee_id=$1 and id=$2 for update',[payee.id,id])).rows;
       if(prior.length)return;
       const now=this.now(), balance=await statement(c,payee.id,now);
@@ -54,7 +57,7 @@ export class Payouts {
   async clear(actor:string,input:{id:string;payeeId:string;amountMinor:string;reference:string;confirmed:boolean}){
     if(input.confirmed!==true||!/^[a-zA-Z0-9_-]{6,96}$/.test(input.reference))throw new BadRequestError('请确认外部转账凭证。');
     return this.db.withTransaction(async c=>{
-      await lockPayee(c,input.payeeId);
+      await lockPayee(c,input.payeeId,'clear');
       const r=(await c.query('select * from commission_requests where id=$1 and payee_id=$2 for update',[input.id,input.payeeId])).rows[0];
       if(!r||String(r.amount_minor)!==input.amountMinor||r.state==='void')throw new ConflictError('结算申请已变更，请重新核对。');
       if(r.state==='paid'){

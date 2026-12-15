@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {Database,DatabaseClient} from '../db/pool.js';
 import {BadRequestError,ConflictError,ForbiddenError} from '../domain/errors.js';
 import {decode} from '../pricing/bundle-rules.js';
+import {policyWrite} from './policy-write.js';
 import {logBenefit} from './audit.js';
 
 type Decision={reason:string}&(
@@ -18,9 +19,9 @@ export function clearance(){
   const ref=process.env.CREDITS_MEMBER_COMMISSION_REVIEW??'';
   return /^[A-Za-z0-9][A-Za-z0-9_-]{7,63}$/.test(ref)?ref:'';
 }
-export async function memberPolicy(c:DatabaseClient,editing=false){
+export async function memberPolicy(c:DatabaseClient){
   const p=(await c.query<{revision:number;bps:number;clearance:string|null}>(`select revision,bps,clearance from referral_policies
-    where scope_key='members' order by revision desc limit 1 `+(editing?'for update':'for share'))).rows[0];
+    where scope_key='members' order by revision desc limit 1 for share`)).rows[0];
   const reviewed=!!clearance();
   const configured=!!p?.bps;
   return {revision:p?.revision??0,configured,enabled:configured&&reviewed&&p?.clearance===clearance(),reviewed};
@@ -61,7 +62,7 @@ async function inspect(c:DatabaseClient,input:Decision,editing=false):Promise<Re
   if(typeof input.reason!=='string'||input.reason.trim().length<5||input.reason.length>300)throw new BadRequestError('请记录操作依据。');
   const reason=input.reason.trim();
   if(input.kind==='members'||input.kind==='code'){
-    const current=await memberPolicy(c,editing&&input.kind==='members');
+    const current=await memberPolicy(c);
     if(input.enabled&&!current.reviewed)throw new ForbiddenError('尚未完成法务和税务审核。');
     if(typeof input.enabled!=='boolean'||input.revision!==current.revision)throw new ConflictError('请刷新并核对版本。');
     const base={reason,enabled:input.enabled,revision:current.revision,clearance:input.enabled?clearance():''};
@@ -109,7 +110,7 @@ export class ReferralDecisions {
     });
   }
   async confirm(actor:string,id:string,scope:'owner'|'code'='owner'){
-    return this.db.withTransaction(async c=>{
+    return policyWrite(this.db,async c=>{
       const record=(await c.query<{decision:Review|string;expires_ms:number;confirmed_ms:number|null}>(`select decision,expires_ms,confirmed_ms
         from referral_reviews where id=$1 and actor=$2 for update`,[id,actor])).rows[0];
       if(!record)throw new ForbiddenError('请由原操作人重新核对。');
