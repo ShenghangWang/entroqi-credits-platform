@@ -117,7 +117,29 @@ try{
     await page.waitForFunction(()=>document.querySelector('.results')?.textContent.includes('66.00')&&document.querySelector('.results')?.textContent.includes('610.00'));
     await page.getByLabel('成本来源、日期、币种及判断依据',{exact:true}).fill('Explicit synthetic fixture full-period costs, FX, support and compute.');await page.getByRole('button',{name:'仅保存草稿',exact:true}).click();await page.getByText('草稿已保存，尚未生效。需要确认发布。',{exact:true}).waitFor();assert.equal((await offers()).plans.length,0);checks.push('Original server calculator retains exact CNY66 contribution/CNY610 profit with FX/AI/itemized costs; saving a draft does not publish.');
    }else{await page.getByLabel('每个收费单位支持分钟数',{exact:true}).fill('1');await page.getByLabel('支持人力小时成本（元）',{exact:true}).fill('60');await page.getByLabel('成本来源、日期、币种及判断依据',{exact:true}).fill('Explicit fixture costs covering the full selected subscription period.');}
+   if(p.months===1){
+    const savedHistory=async()=>(await call('/products/'+encodeURIComponent(base))).plans.find(plan=>plan.months===1).history;
+    const before=await savedHistory();
+    assert.equal(before.versions.length,1);
+    const loaded=before.versions[0];
+    await page.getByRole('button',{name:'载入编辑',exact:true}).click();
+    await page.getByRole('button',{name:'审核并发布价格',exact:true}).click();
+    const d=page.getByRole('dialog',{name:'确认发布方案',exact:true});
+    await d.waitFor();
+    const reviewed=await savedHistory();
+    assert.equal(reviewed.versions.length,1,'Reopening the saved draft for review must not append another revision');
+    assert.equal(reviewed.versions[0].validUntil,loaded.validUntil);
+    await d.getByText('价格修订 '+loaded.revision,{exact:true}).waitFor();
+    await d.getByRole('button',{name:'取消',exact:true}).click();
+    assert.equal((await savedHistory()).publishedPriceId,null);
+    checks.push('Reviewing a loaded monthly draft preserves its exact revision and expiry. Cancel leaves it unpublished.');
+   }
    await page.getByRole('button',{name:'审核并发布价格',exact:true}).click();await page.getByRole('dialog',{name:'确认发布方案',exact:true}).getByText(/已付周期不补差价/).waitFor();assert.equal((await offers()).plans.length,periods.indexOf(p));await confirm();
+   if(p.months===1){
+    const result=(await call('/products/'+encodeURIComponent(base))).plans.find(plan=>plan.months===1).history;
+    assert.equal(result.versions.length,1);
+    assert.equal(result.publishedPriceId,result.versions[0].priceVersionId);
+   }
   }else{const {draft,head}=await createAPI(p);assert.equal((await offers()).plans.length,periods.indexOf(p));await call('/products/'+encodeURIComponent(base)+'/publish',{intervalMonths:p.months,priceVersionId:draft.priceVersionId,expectedPublishedId:head,note:'Explicit browser API confirmation',idempotencyKey:randomUUID()});}
  }
  let list=await offers();assert.deepEqual(list.plans.map(p=>p.terms.intervalMonths),[1,3,12,24]);assert.deepEqual(list.plans.map(p=>p.amountMinor),['10000','25900','89900','149900']);assert.ok(!JSON.stringify(list).includes('licensedVersion'));checks.push('Four independent prices only become visible after explicit confirmation/publication.');

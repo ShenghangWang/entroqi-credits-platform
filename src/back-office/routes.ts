@@ -1,3 +1,4 @@
+import {ownerEmail, matchesInvitation, matchesOwner} from './company-owner.js';
 import {Benefits} from '../referrals/benefits.js';
 import {DomainError} from '../domain/errors.js';
 import {backOfficeFeatures} from './capabilities.js';
@@ -16,7 +17,7 @@ import { operatorFingerprint, StaffLoginThrottle, type OperatorSource } from './
 import { enrolledStaffFactor, isStaffOrigin, type StaffTotp } from './staff-totp.js';
 
 const hash = (text: string) => createHash('sha256').update(text).digest();
-type LoginRequest = FastifyRequest<{ Body: { username?: string; password?: string; code?: string } }>;
+type LoginRequest = FastifyRequest<{ Body: { username?: string; password?: string; code?: string; initialPassword?: string } }>;
 const reviewerReads = new Set([
   '/api/v1/auth/me',
   '/api/v1/credits/admin/overview',
@@ -39,11 +40,11 @@ function staffLoginIp(request: LoginRequest) {
     ? forwarded : request.ip;
 }
 
-export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp) {
+export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp, staffRewardsEnabled = true) {
   const data = new BackOfficeData(db);
   const verified = new WeakMap<FastifyRequest, PlatformOperator>();
   const sessionFactors = new WeakMap<FastifyRequest, string>();
-  const features = (op: PlatformOperator) => ({ ...backOfficeFeatures(), canCreateOwner: Boolean(source.managed && totp?.canInvite(op)) });
+  const features = (op: PlatformOperator) => ({ ...backOfficeFeatures(), staffRewardsEnabled, canCreateOwner: Boolean(source.managed && totp?.canInvite(op) && (!totp.identity || op.ownerLogin)) });
   const snapshots = new WeakMap<FastifyRequest, PlatformOperator[]>();
   const throttle = new StaffLoginThrottle();
   const caller = (request: FastifyRequest) => verified.get(request);
@@ -112,23 +113,55 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     if (!throttle.take(totp && enrollment !== true ? staffLoginIp(request) : request.ip)) return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
     const { username, password, code } = request.body ?? {};
     const denied = () => reply.code(401).send({ message: totp ? '操作员账号、凭证或动态验证码无效。' : '操作员账号或凭证无效。' });
-    if (typeof username !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(username) || typeof password !== 'string' || !/^[A-Za-z0-9_-]{43,128}$/.test(password)) return denied();
+    if (typeof username!=='string'||typeof password!=='string'||!password||password.length>128)return denied();
+    const identity=totp?.identity, email=ownerEmail(username);
+    const initial=request.body?.initialPassword;
+    if (!(identity && email) && (!/^[A-Za-z0-9_-]{1,64}$/.test(username)||!/^[A-Za-z0-9_-]{43,128}$/.test(password)))return denied();
     let operators: PlatformOperator[];
     try { operators = await source.read(); } catch { sessions.clear(); return reply.code(503).send({ code: 'STAFF_CREDENTIALS_UNAVAILABLE', message: '后台凭证暂不可用，请联系授权运维。' }); }
     const submittedHash = hash(password);
-    const operator = operators.find(item => timingSafeEqual(hash(item.token), submittedHash) && item.id === username);
+    const operator = identity && email ? operators.find(op=>op.ownerLogin?.email===email ||
+        !op.ownerLogin && totp?.canInvite(op) && identity.creatorEmail===email) :
+      operators.find(item => !item.ownerLogin && timingSafeEqual(hash(item.token), submittedHash) && item.id === username);
+    if(identity && enrollment==='invitation' && !email)return denied();
     if (!operator || !['developer','admin'].includes(roleOf(operator)) || operator.readOnlyReviewer && !totp) return denied();
     for (const [key, session] of sessions) if (session.expiresAt <= Date.now()) sessions.delete(key);
     if (!enrollment && sessions.size >= 100) return reply.code(429).send({ message: '后台会话已达上限，请稍后重试。' });
     let factor: string | undefined;
     if (totp) {
       try {
-        const result = await totp.check(operator, code, enrollment);
+        let binding:{email:string;subjectHash:string}|undefined;
+        if(identity && email) {
+          if(roleOf(operator)!=='developer'||typeof code!=='string'||!/^\d{6}$/.test(code)||
+            operators.some(op=>op.token===password) || (source.reservedTokens??[]).includes(password))return denied();
+          const link=operator.ownerLogin;
+          if(link && 'subjectHash' in link && (enrollment==='invitation'||initial!==undefined))return denied();
+          if(!link || 'invitationHash' in link) {
+            if(typeof initial!=='string'||initial===password||initial.length>128)return denied();
+            if(!link) {
+              if(enrollment||!totp.canInvite(operator)||!timingSafeEqual(hash(initial),hash(operator.token)))return denied();
+            } else {
+              if(enrollment!=='invitation'||!await matchesInvitation(initial,link.invitationHash))return denied();
+            }
+          }
+          const preflight=await totp.preflight(operator,code,enrollment);
+          if(preflight.kind==='limited')return reply.header('Retry-After',String(preflight.retryAfter)).code(429).send({code:'TOO_MANY_ATTEMPTS',message:'尝试过于频繁，请稍后重试。'});
+          if(preflight.kind!=='accepted')return denied();
+          if(!link || 'invitationHash' in link) {
+            const subjectHash=await identity.verify(email,password);
+            if(!subjectHash)return denied();
+            binding={email,subjectHash};
+          }else if(!await matchesOwner(operator,password,identity))return denied();
+        }else if(operator.ownerLogin || initial!==undefined)return denied();
+        const result = await totp.check(operator, code, enrollment, Date.now(), binding);
         if (result.kind === 'limited') return reply.header('Retry-After', String(result.retryAfter)).code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
         if (result.kind !== 'accepted') return denied();
-        if (enrollment) return wrap({ enrolled: true });
+        if (enrollment || binding) return wrap({ enrolled: true });
         factor = result.factor;
-      } catch {
+      } catch (error) {
+        if (error instanceof DomainError && error.code === 'limited') {
+          return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: error.message });
+        }
         return reply.code(503).send({ code: 'STAFF_CREDENTIALS_UNAVAILABLE', message: '后台凭证暂不可用，请联系授权运维。' });
       }
     }
@@ -153,6 +186,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   app.get('/api/v1/auth/recovery-options', (_request, reply) => reply.headers(common).send(wrap({
     developerRecovery: 'authorized_server_administrator', managedCredentialFile: source.managed,
     companyAccountRecoveryUrl: recoveryUrl ?? null, ownerEmailRecovery,
+    ...(totp?.identity?{companyOwnerOrigin:totp.identity.origin}:{}),
     staffInvitationAllowed: Boolean(totp?.invitationOrigin && new URL(totp.invitationOrigin).host === _request.headers.host),
     staffTotpRequired: Boolean(totp), staffTotpEnrollmentAllowed: Boolean(totp?.enrollmentOrigin && new URL(totp.enrollmentOrigin).host === _request.headers.host),
   })));
@@ -166,7 +200,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   app.get('/api/v1/credits/admin/overview', { preHandler: guard }, (request, reply) => execute(() => data.overview(caller(request)!), reply));
   app.get('/api/v1/platform/dashboard', { preHandler: guard }, (request, reply) => execute(() => data.dashboard(caller(request)!), reply));
   app.get('/api/v1/platform/admin-policy-overrides', { preHandler: guard }, request => wrap({ items: scopedStaff(request).filter(item => item.role === 'admin').map(item => ({ ...operatorUser(item), userId: item.id, developerAllowsCreateUsers: false, effectiveCanCreateUsers: false })) }));
-  app.get('/api/v1/platform/developer-accounts', { preHandler: guard }, request => wrap({ items: roleOf(caller(request)!) === 'developer' ? scopedStaff(request).filter(item => roleOf(item) === 'developer').map(item => ({ ...operatorUser(item), userId: item.id, status: 'active' })) : [] }));
+  app.get('/api/v1/platform/developer-accounts', { preHandler: guard }, request => wrap({ items: roleOf(caller(request)!) === 'developer' ? scopedStaff(request).filter(item => roleOf(item) === 'developer').map(item => ({ ...operatorUser(item), username: item.id, userId: item.id, status: item.ownerLogin && 'invitationHash' in item.ownerLogin ? 'pending':'active' })) : [] }));
   app.get('/api/v1/platform/subscription-plans', { preHandler: guard }, () => wrap({ items: [] }));
   app.get<{ Querystring: { page?: string; pageSize?: string; applicationCode?: string } }>('/api/v1/platform/transactions', { preHandler: guard }, (request, reply) => {
     const { page = '1', pageSize = '20', applicationCode } = request.query;
@@ -174,28 +208,30 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     return execute(() => data.ledger(caller(request)!, Number(page), Number(pageSize), applicationCode), reply);
   });
   registerAdministrationRoutes(app,db,source,{guard,caller,sameOrigin,headers:common,sessionFactor:r=>sessionFactors.get(r)},totp);
-  const benefits=new Benefits(db);
-  const benefitPath='/api/v1/platform/subscription-benefits';
-  const handleBenefits=async(operation:()=>Promise<unknown>,reply:FastifyReply)=>{
-    try{return wrap(await operation())}
-    catch(err){
-      if(err instanceof DomainError)return reply.code(err.code==='forbidden'?403:err.code==='conflict'?409:400).send({message:err.message});
-      return reply.code(503).send({message:'订阅管理暂不可用。'});
-    }
-  };
-  app.get(benefitPath,{preHandler:guard},(req,reply)=>handleBenefits(()=>benefits.dashboard(caller(req)!,scopedStaff(req)),reply));
-  app.post<{Body:Parameters<Benefits['change']>[2]}>(benefitPath,{preHandler:guard,bodyLimit:4096,schema:{body:{
-    type:'object',required:['kind','reason','idempotencyKey','application','revision'],additionalProperties:false,
-    properties:{kind:{enum:['limits','delegate','gift']},reason:{type:'string',minLength:5,maxLength:400},
-      application:{type:'string'},idempotencyKey:{type:'string',format:'uuid'},revision:{type:'integer',minimum:0},
-      code:{type:'string',pattern:'^[0-9A-F]{16}$'},months:{type:'integer',minimum:1,maximum:24},
-      enabled:{type:'boolean'},admin:{type:'string'},limits:{type:'object',additionalProperties:false,
-        required:['monthly','shareBps','demo','storageMiB','storageRate'],properties:{monthly:{type:'integer'},shareBps:{type:'integer'},demo:{type:'integer'},storageMiB:{type:'integer'},storageRate:{type:'integer'}}}}
-  }}},(req,reply)=>{
-    if(!sameOrigin(req))return reply.code(403).send({message:'来源校验失败。'});
-    return handleBenefits(()=>benefits.change(caller(req)!,scopedStaff(req),req.body),reply);
-  });
-  registerBackOfficePricing(app,db,{guard,caller,sameOrigin,headers:common});
+  if (staffRewardsEnabled) {
+    const benefits=new Benefits(db);
+    const benefitPath='/api/v1/platform/subscription-benefits';
+    const handleBenefits=async(operation:()=>Promise<unknown>,reply:FastifyReply)=>{
+      try{return wrap(await operation())}
+      catch(err){
+        if(err instanceof DomainError)return reply.code(err.code==='forbidden'?403:err.code==='conflict'?409:400).send({message:err.message});
+        return reply.code(503).send({message:'订阅管理暂不可用。'});
+      }
+    };
+    app.get(benefitPath,{preHandler:guard},(req,reply)=>handleBenefits(()=>benefits.dashboard(caller(req)!,scopedStaff(req)),reply));
+    app.post<{Body:Parameters<Benefits['change']>[2]}>(benefitPath,{preHandler:guard,bodyLimit:4096,schema:{body:{
+      type:'object',required:['kind','reason','idempotencyKey','application','revision'],additionalProperties:false,
+      properties:{kind:{enum:['limits','delegate','gift']},reason:{type:'string',minLength:5,maxLength:400},
+        application:{type:'string'},idempotencyKey:{type:'string',format:'uuid'},revision:{type:'integer',minimum:0},
+        code:{type:'string',pattern:'^[0-9A-F]{16}$'},months:{type:'integer',minimum:1,maximum:24},
+        enabled:{type:'boolean'},admin:{type:'string'},limits:{type:'object',additionalProperties:false,
+          required:['monthly','shareBps','demo','storageMiB','storageRate'],properties:{monthly:{type:'integer'},shareBps:{type:'integer'},demo:{type:'integer'},storageMiB:{type:'integer'},storageRate:{type:'integer'}}}}
+    }}},(req,reply)=>{
+      if(!sameOrigin(req))return reply.code(403).send({message:'来源校验失败。'});
+      return handleBenefits(()=>benefits.change(caller(req)!,scopedStaff(req),req.body),reply);
+    });
+  }
+  registerBackOfficePricing(app,db,{guard,caller,sameOrigin,headers:common},staffRewardsEnabled);
   app.post<{Body:Record<string,unknown>}>('/api/v1/platform/users',{preHandler:guard,bodyLimit:4096},(request,reply)=>{
     if(!sameOrigin(request))return reply.code(403).send({message:'来源校验失败。'});
     if(request.body?.targetRole==='user' && ['applicationCode','planCode','initialPoints'].some(k=>k in request.body))return reply.code(400).send({message:'公司账号创建不绑定应用、套餐或初始积分；付费权益须独立处理。'});
@@ -203,6 +239,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   });
   app.all('/api/v1/platform/*', { preHandler: guard }, (request, reply) => {
     if (request.method !== 'GET' && !sameOrigin(request)) return reply.code(403).send({ message: '来源校验失败。' });
+    if (request.method==='GET' || request.method==='HEAD') return reply.code(404).send({code:'NOT_FOUND'});
     return reply.code(409).send({ code: 'INTEGRATION_NOT_ACTIVATED', message: '保留的后台操作需先接通公司统一账号、授权及相应支付/结算流程；当前未创建账号、扣款或发放权益。普通用户可通过公司账号自行注册。' });
   });
 }

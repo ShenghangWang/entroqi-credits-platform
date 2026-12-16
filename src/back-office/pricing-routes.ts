@@ -17,7 +17,7 @@ interface Access {
   sameOrigin(request:FastifyRequest):boolean;
   headers:Record<string,string>;
 }
-export function registerBackOfficePricing(app:FastifyInstance,db:Database,access:Access){
+export function registerBackOfficePricing(app:FastifyInstance,db:Database,access:Access,staffRewardsEnabled:boolean){
   const catalog=new SubscriptionCatalog(db),base='/api/v1/platform/pricing';
   const guard=(permission:'read'|'write'|'publish')=>async(request:FastifyRequest,reply:FastifyReply)=>{
     await access.guard(request,reply);if(reply.sent)return;
@@ -33,54 +33,56 @@ export function registerBackOfficePricing(app:FastifyInstance,db:Database,access
     catch(error){if(error instanceof DomainError)return reply.code(({bad_request:400,forbidden:403,not_found:404,conflict:409} as Record<string,number>)[error.code]??400).send({code:error.code,message:error.message});
       return reply.code(503).send({message:'定价服务暂不可用，请稍后重试。'});}
   };
-  const program=new ReferralProgram(db);
-  const decisions=new ReferralDecisions(db);
-  const owner=async(req:FastifyRequest,reply:FastifyReply)=>{
-    await guard(req.method==='GET'?'read':'publish')(req,reply);if(reply.sent)return;
-    const op=access.caller(req)!;
-    if((op.role??'developer')!=='developer'||op.readOnlyReviewer||!op.pricingPermissions?.includes('write')||
-      !companyApplications.every(a=>op.applications.includes(a.application)))return reply.code(403).send({message:'公司所有者权限不足。'});
-  };
-  const codeAdmin=async(req:FastifyRequest,reply:FastifyReply)=>{
-    await access.guard(req,reply);if(reply.sent)return;
-    const op=access.caller(req)!;
-    if(!['developer','admin'].includes(op.role??'developer')||op.readOnlyReviewer||!companyApplications.every(a=>op.applications.includes(a.application))
-      ||req.method!=='GET'&&!access.sameOrigin(req))return reply.code(403).send({message:'需要全产品管理权限。'});
-  };
-  const codes=base+'/referrals/codes';
-  app.get<{Querystring:{code?:string;after?:string}}>(codes,{preHandler:codeAdmin,schema:{querystring:{type:'object',additionalProperties:false,
-    properties:{code:{type:'string',pattern:'^[A-F0-9]{16}$'},after:{type:'string',pattern:'^[A-F0-9]{16}$'}}}}},
-    (req,reply)=>execute(()=>decisions.list(req.query.code,req.query.after),reply));
-  app.post<{Body:{code:string;reason:string;enabled:boolean;revision:number;version:number}}>(codes+'/review',{preHandler:codeAdmin,bodyLimit:2048,schema:{body:{
-    type:'object',additionalProperties:false,required:['code','reason','enabled','revision','version'],
-    properties:{code:{type:'string',pattern:'^[A-F0-9]{16}$'},reason:{type:'string',minLength:5,maxLength:300},enabled:{type:'boolean'},
-      revision:{type:'integer',minimum:0},version:{type:'integer',minimum:0}}
-  }}},(req,reply)=>execute(()=>decisions.preview(access.caller(req)!.id,{...req.body,kind:'code'}),reply));
-  app.post<{Body:{id:string;confirmed:boolean}}>(codes+'/confirm',{preHandler:codeAdmin,bodyLimit:256,schema:{body:{
-    type:'object',additionalProperties:false,required:['id','confirmed'],properties:{id:{type:'string',format:'uuid'},confirmed:{const:true}}
-  }}},(req,reply)=>execute(()=>decisions.confirm(access.caller(req)!.id,req.body.id,'code'),reply));
-  app.get(base+'/referrals',{preHandler:owner},(_,reply)=>execute(()=>program.settings(),reply));
-  app.post<{Body:Parameters<ReferralDecisions['preview']>[1]}>(base+'/referrals/review',{preHandler:owner,bodyLimit:2048,schema:{body:{
-    type:'object',additionalProperties:false,required:['kind','reason'],properties:{
-      kind:{enum:['members','unlink','personal']},version:{type:'integer',minimum:0},reason:{type:'string',minLength:5,maxLength:300},enabled:{type:'boolean'},
-      revision:{type:'integer',minimum:0},code:{type:'string',pattern:'^[A-F0-9]{16}$'}}
-  }}},(req,reply)=>execute(()=>decisions.preview(access.caller(req)!.id,req.body),reply));
-  app.post<{Body:{id:string;confirmed:boolean}}>(base+'/referrals/confirm',{preHandler:owner,bodyLimit:256,schema:{body:{
-    type:'object',additionalProperties:false,required:['id','confirmed'],properties:{id:{type:'string',format:'uuid'},confirmed:{const:true}}
-  }}},(req,reply)=>execute(()=>decisions.confirm(access.caller(req)!.id,req.body.id),reply));
-  app.post<{Body:Parameters<ReferralProgram['update']>[1]}>(base+'/referrals',{preHandler:owner,schema:{body:{
-    type:'object',additionalProperties:false,required:['scope','bps','expectedRevision','idempotencyKey','reason','reviewed'],
-    properties:{scope:{type:'string'},bps:{type:'integer',minimum:0,maximum:9900},expectedRevision:{type:'integer',minimum:0},
-      idempotencyKey:{type:'string',format:'uuid'},reason:{type:'string',maxLength:400},reviewed:{const:true}}
-  }}},(req,reply)=>execute(()=>program.update(access.caller(req)!.id,req.body),reply));
-  app.post<{Body:Parameters<typeof setSafetyPeriod>[2]}>(base+'/referrals/safety',{preHandler:owner,schema:{body:{
-    type:'object',additionalProperties:false,required:['days','revision','reason','idempotencyKey','confirmed'],
-    properties:{days:{type:'integer',minimum:7,maximum:365},revision:{type:'integer',minimum:0},reason:{type:'string',maxLength:300},idempotencyKey:{type:'string',format:'uuid'},confirmed:{const:true}}
-  }}},(req,reply)=>execute(()=>setSafetyPeriod(db,access.caller(req)!.id,req.body),reply));
-  app.post<{Body:Parameters<Payouts['clear']>[1]}>(base+'/referrals/clear',{preHandler:owner,schema:{body:{
-    type:'object',additionalProperties:false,required:['id','payeeId','amountMinor','reference','confirmed'],
-    properties:{id:{type:'string',format:'uuid'},payeeId:{type:'string',pattern:'^[1-9][0-9]{0,18}$'},amountMinor:{type:'string',pattern:'^[1-9][0-9]{0,23}$'},reference:{type:'string',maxLength:96},confirmed:{const:true}}
-  }}},(req,reply)=>execute(()=>new Payouts(db).clear(access.caller(req)!.id,req.body),reply));
+  if (staffRewardsEnabled) {
+    const program=new ReferralProgram(db);
+    const decisions=new ReferralDecisions(db);
+    const owner=async(req:FastifyRequest,reply:FastifyReply)=>{
+      await guard(req.method==='GET'?'read':'publish')(req,reply);if(reply.sent)return;
+      const op=access.caller(req)!;
+      if((op.role??'developer')!=='developer'||op.readOnlyReviewer||!op.pricingPermissions?.includes('write')||
+        !companyApplications.every(a=>op.applications.includes(a.application)))return reply.code(403).send({message:'公司所有者权限不足。'});
+    };
+    const codeAdmin=async(req:FastifyRequest,reply:FastifyReply)=>{
+      await access.guard(req,reply);if(reply.sent)return;
+      const op=access.caller(req)!;
+      if(!['developer','admin'].includes(op.role??'developer')||op.readOnlyReviewer||!companyApplications.every(a=>op.applications.includes(a.application))
+        ||req.method!=='GET'&&!access.sameOrigin(req))return reply.code(403).send({message:'需要全产品管理权限。'});
+    };
+    const codes=base+'/referrals/codes';
+    app.get<{Querystring:{code?:string;after?:string}}>(codes,{preHandler:codeAdmin,schema:{querystring:{type:'object',additionalProperties:false,
+      properties:{code:{type:'string',pattern:'^[A-F0-9]{16}$'},after:{type:'string',pattern:'^[A-F0-9]{16}$'}}}}},
+      (req,reply)=>execute(()=>decisions.list(req.query.code,req.query.after),reply));
+    app.post<{Body:{code:string;reason:string;enabled:boolean;revision:number;version:number}}>(codes+'/review',{preHandler:codeAdmin,bodyLimit:2048,schema:{body:{
+      type:'object',additionalProperties:false,required:['code','reason','enabled','revision','version'],
+      properties:{code:{type:'string',pattern:'^[A-F0-9]{16}$'},reason:{type:'string',minLength:5,maxLength:300},enabled:{type:'boolean'},
+        revision:{type:'integer',minimum:0},version:{type:'integer',minimum:0}}
+    }}},(req,reply)=>execute(()=>decisions.preview(access.caller(req)!.id,{...req.body,kind:'code'}),reply));
+    app.post<{Body:{id:string;confirmed:boolean}}>(codes+'/confirm',{preHandler:codeAdmin,bodyLimit:256,schema:{body:{
+      type:'object',additionalProperties:false,required:['id','confirmed'],properties:{id:{type:'string',format:'uuid'},confirmed:{const:true}}
+    }}},(req,reply)=>execute(()=>decisions.confirm(access.caller(req)!.id,req.body.id,'code'),reply));
+    app.get(base+'/referrals',{preHandler:owner},(_,reply)=>execute(()=>program.settings(),reply));
+    app.post<{Body:Parameters<ReferralDecisions['preview']>[1]}>(base+'/referrals/review',{preHandler:owner,bodyLimit:2048,schema:{body:{
+      type:'object',additionalProperties:false,required:['kind','reason'],properties:{
+        kind:{enum:['members','unlink','personal']},version:{type:'integer',minimum:0},reason:{type:'string',minLength:5,maxLength:300},enabled:{type:'boolean'},
+        revision:{type:'integer',minimum:0},code:{type:'string',pattern:'^[A-F0-9]{16}$'}}
+    }}},(req,reply)=>execute(()=>decisions.preview(access.caller(req)!.id,req.body),reply));
+    app.post<{Body:{id:string;confirmed:boolean}}>(base+'/referrals/confirm',{preHandler:owner,bodyLimit:256,schema:{body:{
+      type:'object',additionalProperties:false,required:['id','confirmed'],properties:{id:{type:'string',format:'uuid'},confirmed:{const:true}}
+    }}},(req,reply)=>execute(()=>decisions.confirm(access.caller(req)!.id,req.body.id),reply));
+    app.post<{Body:Parameters<ReferralProgram['update']>[1]}>(base+'/referrals',{preHandler:owner,schema:{body:{
+      type:'object',additionalProperties:false,required:['scope','bps','expectedRevision','idempotencyKey','reason','reviewed'],
+      properties:{scope:{type:'string'},bps:{type:'integer',minimum:0,maximum:9900},expectedRevision:{type:'integer',minimum:0},
+        idempotencyKey:{type:'string',format:'uuid'},reason:{type:'string',maxLength:400},reviewed:{const:true}}
+    }}},(req,reply)=>execute(()=>program.update(access.caller(req)!.id,req.body),reply));
+    app.post<{Body:Parameters<typeof setSafetyPeriod>[2]}>(base+'/referrals/safety',{preHandler:owner,schema:{body:{
+      type:'object',additionalProperties:false,required:['days','revision','reason','idempotencyKey','confirmed'],
+      properties:{days:{type:'integer',minimum:7,maximum:365},revision:{type:'integer',minimum:0},reason:{type:'string',maxLength:300},idempotencyKey:{type:'string',format:'uuid'},confirmed:{const:true}}
+    }}},(req,reply)=>execute(()=>setSafetyPeriod(db,access.caller(req)!.id,req.body),reply));
+    app.post<{Body:Parameters<Payouts['clear']>[1]}>(base+'/referrals/clear',{preHandler:owner,schema:{body:{
+      type:'object',additionalProperties:false,required:['id','payeeId','amountMinor','reference','confirmed'],
+      properties:{id:{type:'string',format:'uuid'},payeeId:{type:'string',pattern:'^[1-9][0-9]{0,18}$'},amountMinor:{type:'string',pattern:'^[1-9][0-9]{0,23}$'},reference:{type:'string',maxLength:96},confirmed:{const:true}}
+    }}},(req,reply)=>execute(()=>new Payouts(db).clear(access.caller(req)!.id,req.body),reply));
+  }
   const bundles=new BundleRules(db);
   app.get(base+'/bundles',{preHandler:guard('read')},(request,reply)=>execute(async()=>({versions:await bundles.history(access.caller(request)!.applications)}),reply));
   app.post<{Body:{rule:BundleRule;expectedRevision:number;idempotencyKey:string}}>(base+'/bundles/versions',{bodyLimit:8192,preHandler:guard('write'),schema:{body:{type:'object',additionalProperties:false,required:['rule','expectedRevision','idempotencyKey'],properties:{rule:{type:'object',additionalProperties:false,required:['applications','intervalMonths','discountBps','available','label','evidenceNote','validUntil'],properties:{applications:{type:'array',minItems:2,maxItems:32,uniqueItems:true,items:{type:'string'}},intervalMonths:{type:'integer',enum:[1,3,12,24]},discountBps:{type:'integer',minimum:0,maximum:9900},available:{type:'boolean'},label:{type:'string',minLength:1,maxLength:160},evidenceNote:{type:'string',minLength:10,maxLength:2000},validUntil:{type:'integer',minimum:0}}},expectedRevision:{type:'integer',minimum:0},idempotencyKey:{type:'string',pattern:'^[a-f0-9-]{36}$'}}}}},(request,reply)=>execute(()=>bundles.save(access.caller(request)!.id,request.body.idempotencyKey,request.body.rule,request.body.expectedRevision,access.caller(request)!.applications),reply));

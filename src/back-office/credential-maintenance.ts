@@ -75,6 +75,7 @@ export async function recoverDeveloperCredential(file: string, operatorId: strin
     const operators = document.operators;
     const operator = operators.find(row => row.id === operatorId);
     if (!operator || (operator.role ?? 'developer') !== 'developer') throw new Error('Recovery can rotate an existing developer only; it cannot create accounts or elevate roles');
+    if (operator.ownerLogin) throw new Error('Recover the company password and staff authenticator separately for linked owners');
     const token = randomBytes(32).toString('base64url'), eventId = randomUUID();
     // Save privately before changing the authoritative file, so a crash cannot
     // destroy the only copy of a successfully rotated credential. Existing

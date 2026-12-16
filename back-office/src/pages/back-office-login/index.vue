@@ -20,6 +20,9 @@ const companyRecoveryUrl = ref<string | null>(null)
 const ownerMailReady = ref(false)
 const staffTotpRequired = ref(false)
 const invitationAllowed = ref(false)
+const companyOrigin = ref('')
+const linking = ref(false)
+const needsProof = computed(() => companyOrigin.value && (linking.value || (enrollmentMode.value && invitationAllowed.value)))
 const enrollmentAllowed = ref(false)
 const enrollmentMode = ref(false)
 const settingsReady = ref(false)
@@ -27,30 +30,34 @@ const settingsFailed = ref(false)
 async function loadSettings() {
   settingsFailed.value = false
   try {
-    const result = await request.get<{data:{companyAccountRecoveryUrl:string|null;ownerEmailRecovery:{mailReady:boolean};staffTotpRequired?:boolean;staffTotpEnrollmentAllowed?:boolean;staffInvitationAllowed?:boolean}}>('/auth/recovery-options')
+    const result = await request.get<{data:{companyAccountRecoveryUrl:string|null;ownerEmailRecovery:{mailReady:boolean};staffTotpRequired?:boolean;staffTotpEnrollmentAllowed?:boolean;staffInvitationAllowed?:boolean;companyOwnerOrigin?:string}}>('/auth/recovery-options')
     companyRecoveryUrl.value = result.data.companyAccountRecoveryUrl
     ownerMailReady.value = result.data.ownerEmailRecovery.mailReady
     staffTotpRequired.value = result.data.staffTotpRequired === true
     invitationAllowed.value = staffTotpRequired.value && result.data.staffInvitationAllowed === true
     enrollmentAllowed.value = invitationAllowed.value || (staffTotpRequired.value && result.data.staffTotpEnrollmentAllowed === true)
+    companyOrigin.value = staffTotpRequired.value && result.data.companyOwnerOrigin === 'https://entroqi.com' ? result.data.companyOwnerOrigin : ''
     settingsReady.value = true
   } catch { settingsFailed.value = true }
 }
 onMounted(loadSettings)
 const form = reactive({
   username: '',
+  initialPassword: '',
   password: '',
   code: '',
 })
 
 const submitText = computed(() => {
+  if (linking.value) return isSubmitting.value ? '关联中...' : '确认关联'
   if (enrollmentMode.value) return isSubmitting.value ? '绑定中...' : '确认绑定'
   return isSubmitting.value ? '登录中...' : '登录积分后台'
 })
 
-function switchMode() {
-  enrollmentMode.value = !enrollmentMode.value
-  form.password = ''
+function switchMode(link = false) {
+  enrollmentMode.value = !link && !enrollmentMode.value
+  linking.value = link && !linking.value
+  form.initialPassword = form.password = ''
   form.code = ''
   errorText.value = ''
   statusText.value = ''
@@ -68,9 +75,13 @@ async function handleSubmit() {
       password: form.password,
       ...(staffTotpRequired.value ? { code: form.code } : {}),
     }
-    if (enrollmentMode.value) {
-      await request.post(invitationAllowed.value ? '/auth/totp/activate' : '/auth/totp/enroll', credentials)
-      enrollmentMode.value = false
+    if (enrollmentMode.value || linking.value) {
+      const path = linking.value ? '/auth/totp/login' : invitationAllowed.value ? '/auth/totp/activate' : '/auth/totp/enroll'
+      const result = await request.post<{data:{enrolled:boolean}}>(path, {
+        ...credentials, ...(needsProof.value ? {initialPassword:form.initialPassword} : {}),
+      })
+      if (!result.data.enrolled) throw new Error('未能确认绑定，请重新核对。')
+      enrollmentMode.value = linking.value = false
       statusText.value = '绑定成功。请等待验证器生成下一组动态验证码，再登录积分后台。'
       return
     }
@@ -89,7 +100,7 @@ async function handleSubmit() {
   } catch (error) {
     errorText.value = error instanceof Error ? error.message : '登录失败，请检查账号和密码。'
   } finally {
-    form.password = ''
+    form.initialPassword = form.password = ''
     form.code = ''
     isSubmitting.value = false
   }
@@ -114,28 +125,35 @@ async function handleSubmit() {
       </div>
       <div class="login-brand-foot">
         <Icon icon="mdi:shield-check-outline" />
-        <span>公司所有者与管理员使用独立账号登录</span>
+        <span>{{ companyOrigin ? '所有者使用公司账号和独立验证器登录' : '公司所有者与管理员使用独立账号登录' }}</span>
       </div>
     </section>
 
     <section class="login-panel" aria-label="积分后台登录">
       <div class="login-card">
-        <h2>{{ enrollmentMode ? '绑定验证器' : '登录' }}</h2>
-        <p v-if="enrollmentMode">打开单独交给你的验证器二维码。在 Microsoft Authenticator 中选择「添加账户 → 其他账户 → 扫描二维码」。输入应用显示的动态验证码确认绑定。</p>
+        <h2>{{ linking ? '关联已有所有者账号' : enrollmentMode ? '绑定验证器' : '登录' }}</h2>
+        <p v-if="linking">首次关联需验证原所有者凭证和原验证器。关联后请用公司账号邮箱、密码和验证器登录，原凭证随即失效。</p>
+        <p v-else-if="enrollmentMode">打开单独交给你的验证器二维码。在 Microsoft Authenticator 中选择「添加账户 → 其他账户 → 扫描二维码」。输入应用显示的动态验证码确认绑定。</p>
+        <p v-else-if="companyOrigin">已关联的所有者使用公司邮箱、密码和动态验证码。其他操作员继续使用原账号及凭证。</p>
         <p v-else-if="staffTotpRequired">输入操作员账号、私有凭证和 Microsoft Authenticator 的动态验证码。</p>
         <p v-else-if="settingsReady">输入已配置的操作员账号和私有凭证；后台角色由服务端决定。</p>
+        <p v-if="needsProof">请先用指定邮箱在<a :href="companyOrigin" target="_blank" rel="noopener noreferrer">产品首页</a>免费注册或登录。个人密码仅由本人输入，须与临时密码或原凭证不同。</p>
         <p v-if="statusText" role="status">{{ statusText }}</p>
         <p v-if="settingsFailed" class="login-error" role="alert">无法读取后台登录设置。</p>
         <button v-if="settingsFailed" type="button" class="recovery-link" @click="loadSettings">重试</button>
 
         <form class="login-form" @submit.prevent="handleSubmit">
           <label>
-            <span>账号</span>
-            <input v-model="form.username" autocomplete="username" placeholder="company-owner" required />
+            <span>{{ needsProof ? '公司账号邮箱' : companyOrigin ? '公司账号邮箱或操作员账号' : '账号' }}</span>
+            <input v-model="form.username" autocomplete="username" :type="needsProof ? 'email' : 'text'" :placeholder="companyOrigin ? 'name@example.com' : 'company-owner'"  required />
           </label>
           <label>
-            <span>操作员凭证</span>
+            <span>{{ needsProof ? '公司账号密码' : companyOrigin ? '公司账号密码或操作员凭证' : '操作员凭证' }}</span>
             <input v-model="form.password" type="password" autocomplete="current-password" required />
+          </label>
+          <label v-if="needsProof">
+            <span>{{ linking ? '现有操作员凭证' : '邀请临时密码' }}</span>
+            <input v-model="form.initialPassword" type="password" autocomplete="off" maxlength="128" required />
           </label>
           <label v-if="staffTotpRequired">
             <span>动态验证码</span>
@@ -148,7 +166,10 @@ async function handleSubmit() {
           </button>
         </form>
 
-        <button v-if="enrollmentAllowed" type="button" class="recovery-link" :disabled="isSubmitting" @click="switchMode">
+        <button v-if="companyOrigin && !enrollmentMode" type="button" class="recovery-link" :disabled="isSubmitting" @click="switchMode(true)">
+          {{ linking ? '返回登录' : '关联已有所有者账号' }}
+        </button>
+        <button v-if="enrollmentAllowed && !linking"  type="button" class="recovery-link" :disabled="isSubmitting" @click="switchMode()">
           {{ enrollmentMode ? '返回登录' : '绑定验证器' }}
         </button>
 

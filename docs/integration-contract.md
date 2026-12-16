@@ -54,6 +54,10 @@ Before a paid API is introduced, derive app/payer from the authenticated scope; 
 
 Delivery remains the [B01–B07 commercial queue](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/commercial/billing-delivery.md), with the existing [B03/B05 hardening spec](tasks/B03-B05-lifecycle-financial-hardening.md). Catalog/payment/refund/entitlement/storage/worker/provider/race/restore gates are still open. Free local Simulation work must remain available through billing outages.
 
+## Company owner identity
+
+The [owner sign-in](company-console.md#company-owner-sign-in) is a staff-only boundary. A trusted HTTPS company service verifies the product password and session, then ends the transient session. Fail closed on identity changes, closure or unavailable verification. The browser never receives a product token or an enrollment secret after handover. The staff file binds the company subject to an existing stable staff ID. Existing owners have equal operational scopes with the single exception of invitation authority.
+
 ## Effective pricing revisions
 
 A draft has no customer effect. Publish a new price or bundle revision for new quotes, including manual renewals. Require another review if a selection is stale. Never reprice a still-valid accepted quote, a prepaid period, a started trial or an earlier grant. A payment must fall within the accepted interval. A late callback for that payment uses the original terms. A retry replays the original result without extending validity.

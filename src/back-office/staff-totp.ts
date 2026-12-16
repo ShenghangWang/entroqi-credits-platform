@@ -1,3 +1,4 @@
+import type {OwnerIdentity} from './company-owner.js';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { Secret, TOTP } from 'otpauth';
 import QRCode from 'qrcode';
@@ -21,7 +22,7 @@ export function isStaffOrigin(origin: string) {
   return url.origin === origin && (url.protocol === 'https:' || loopbackOrigin(url));
 }
 
-export async function configuredStaffTotp(source: OperatorSource): Promise<StaffTotp | undefined> {
+export async function configuredStaffTotp(source: OperatorSource, identity?:OwnerIdentity): Promise<StaffTotp | undefined> {
   const keyFile = process.env.CREDITS_STAFF_TOTP_KEY_FILE;
   const enrollmentOrigin = process.env.CREDITS_STAFF_TOTP_ENROLLMENT_ORIGIN || undefined;
   const creatorId = process.env.CREDITS_STAFF_CREATOR_ID || undefined;
@@ -39,7 +40,10 @@ export async function configuredStaffTotp(source: OperatorSource): Promise<Staff
     if (!owner || (owner.role ?? 'developer') !== 'developer' || doc.ownerCreations?.some(receipt => receipt.targetId === creatorId)) throw new Error('Choose an original named owner for staff creation');
     if (!enrollmentOrigin && !invitationOrigin) throw new Error('Configure an enrollment origin for owner invitations');
   }
-  return new StaffTotp(source.file, source, await readStaffTotpKey(keyFile), enrollmentOrigin, creatorId, invitationOrigin);
+  const bound=(await source.read()).filter(op=>op.ownerLogin);
+  if(bound.length&&!identity || identity && (!invitationOrigin || !creatorId || bound.some(op =>
+    (op.id===creatorId)!==(op.ownerLogin?.email===identity.creatorEmail))))throw new Error('Company login requires its pinned owner and HTTPS staff host');
+  return new StaffTotp(source.file, source, await readStaffTotpKey(keyFile), enrollmentOrigin, creatorId, invitationOrigin,identity);
 }
 
 export async function readStaffTotpKey(path: string): Promise<Buffer> {
@@ -81,7 +85,7 @@ type Check = { kind: 'accepted'; factor: string } | { kind: 'rejected' } | { kin
 
 export class StaffTotp {
   constructor(private readonly file: string, private readonly source: OperatorSource, private readonly key: Buffer, readonly enrollmentOrigin?: string,
-      readonly creatorId?: string, readonly invitationOrigin?: string) {}
+      readonly creatorId?: string, readonly invitationOrigin?: string, readonly identity?: OwnerIdentity) {}
 
   canInvite(operator: PlatformOperator) {
     return this.creatorId === operator.id && (operator.role ?? 'developer') === 'developer' && !operator.readOnlyReviewer;
@@ -96,10 +100,33 @@ export class StaffTotp {
     return { qr, enrollmentExpiresAt };
   }
 
-  async check(operator: PlatformOperator, code: unknown, enrollment: boolean | 'invitation', now = Date.now()): Promise<Check> {
+  // Reject stale or invalid factors locally before making any company login
+  // request. Only the second, locked verification may commit a successful step.
+  async preflight(operator: PlatformOperator, code: unknown, enrollment: boolean | 'invitation'): Promise<Check> {
+    return withLock(this.file, async () => {
+      const document = await this.source.readDocument();
+      const result = this.consume(document, operator, code, enrollment, Date.now());
+      if (result.kind === 'rejected') await atomicReplace(this.file, serializeStaffDocument(document));
+      return result;
+    }, 2000);
+  }
+
+  async check(operator: PlatformOperator, code: unknown, enrollment: boolean | 'invitation', now = Date.now(), binding?:{email:string;subjectHash:string}): Promise<Check> {
     return withLock(this.file, async () => {
       const document = await this.source.readDocument();
       const result = this.consume(document, operator, code, enrollment, now);
+      if (result.kind==='accepted' && binding) {
+        const current=document.operators.find(op=>op.id===operator.id)!;
+        if(!this.identity || (current.role??'developer')!=='developer' ||
+          (enrollment==='invitation' ? !current.ownerLogin || !('invitationHash' in current.ownerLogin) || current.ownerLogin.email!==binding.email :
+            enrollment || !this.canInvite(current) || current.ownerLogin || this.identity.creatorEmail!==binding.email) ||
+          document.operators.some(other=>other.id!==current.id && other.ownerLogin &&
+            (other.ownerLogin.email===binding.email || 'subjectHash' in other.ownerLogin && other.ownerLogin.subjectHash===binding.subjectHash)))return {kind:'rejected'};
+        current.ownerLogin=binding;
+        current.token=randomBytes(32).toString('base64url');
+        queueStaffAudit(document,{actorId:current.id,action:'owner.company_linked',targetId:current.id,
+          reason:'Confirmed company identity and independent staff factor',details:{status:'active'}},now);
+      }
       if (result.kind !== 'limited') await atomicReplace(this.file, serializeStaffDocument(document));
       return result;
     }, 2000);
@@ -143,6 +170,7 @@ export async function stageStaffTotp(file: string, key: Buffer, operatorId: stri
     const document = parseStaffDocument(await readPrivateFile(file));
     const operator = document.operators.find(item => item.id === operatorId);
     if (!operator) throw new Error('Select an existing named staff account');
+    if (operator.ownerLogin && 'invitationHash' in operator.ownerLogin) throw new Error('Reissue a pending owner invitation from the creator console');
     if (Boolean(enrolledStaffFactor(document, operatorId)) !== reset) throw new Error('Use the distinct reset action for an enrolled authenticator');
     const seed = randomBytes(20);
     const enrollmentExpiresAt = now + enrollmentDuration;

@@ -49,7 +49,21 @@ async function calculate(){
   finally{if(controller===own)calculating.value=false}
 }
 function announce(){emit('application-context-change',{selectedCode:product.value?.application ?? 'all',selectedLabel:product.value?.name ?? '全部应用',options:products.value.map(row=>({code:row.application,name:row.name,statusText:'定价管理'}))})}
+// Keep the exact saved quote inputs. Reviewing them must not reset the
+// evidence deadline, increment the revision or silently replace another draft.
+const editorState = computed(() => JSON.stringify([
+  selected.value, selectedMonths.value, form, expenses.value, includeAi.value, ai,
+]))
+const savedEditor = ref<{ id: string; state: string }>()
+const unchangedVersion = computed(() => {
+  const saved = savedEditor.value
+  if (!saved || saved.state !== editorState.value) return
+  return history.value.versions.find(row => row.priceVersionId === saved.id && row.terms)
+})
 function resetEditor(){
+  savedEditor.value = undefined
+  publication.value = null
+  publishAttempt = undefined
   controller?.abort();calculation.value=null;error.value='';message.value='';savedAttempt=undefined
   Object.assign(form,{price:'',available:true,trialEnabled:false,trialDays:30,unit:plan.value?.unit ?? '',label:product.value?.name ?? '',evidenceNote:'',evidenceDays:30,salesVolume:'0',monthlyFixedCost:'0',supportMinutes:'0',supportHourlyCost:'0',paymentFixedFee:'0',paymentPercent:'0',taxPercent:'0',refundPercent:'0',targetPercent:'60'})
   Object.assign(ai,{currency:'CNY',fxToCny:'1',inputTokens:'0',cachedInputTokens:'0',cacheWriteTokens:'0',outputTokens:'0',inputPerMillion:'0',cachedPerMillion:'0',cacheWritePerMillion:'0',outputPerMillion:'0',requests:'0',requestFee:'0'})
@@ -60,6 +74,8 @@ function loadRevision(row:Version){
   const c=row.scenario
   Object.assign(form,{price:row.price,available:row.terms?.available ?? true,trialEnabled:row.terms?.trial.enabled ?? false,trialDays:row.terms?.trial.enabled?row.terms.trial.days:30,unit:row.unit,label:row.label,evidenceNote:row.evidenceNote,salesVolume:c.salesVolume,monthlyFixedCost:c.monthlyFixedCost,supportMinutes:c.supportMinutes,supportHourlyCost:c.supportHourlyCost,paymentFixedFee:c.paymentFixedFee,paymentPercent:String(c.paymentFeeBps/100),taxPercent:String(c.taxReserveBps/100),refundPercent:String(c.refundReserveBps/100),targetPercent:String(c.targetMarginBps/100)})
   expenses.value=JSON.parse(JSON.stringify(c.expenses));includeAi.value=Boolean(c.ai);if(c.ai)Object.assign(ai,c.ai)
+  savedAttempt = undefined
+  savedEditor.value = {id: row.priceVersionId, state: editorState.value}
   message.value=`已载入价格修订 ${row.revision}；编辑不会改变当前发布方案。`
 }
 async function refresh(){
@@ -68,11 +84,24 @@ async function refresh(){
   catch(e){error.value=e instanceof Error?e.message:'加载失败'}finally{if(own===generation)loading.value=false}
 }
 async function save(review=false){
-  if(!product.value)return;busy.value=true;error.value=''
+  if (!product.value || busy.value || loading.value) return
+  const existing = unchangedVersion.value
+  if (review && existing) {
+    if (existing.priceVersionId !== history.value.publishedPriceId) openPublication(existing)
+    return
+  }
+  const submitted = editorState.value
+  busy.value = true
+  error.value = ''
   try{
     const terms:Terms={schemaVersion:2,model:'subscription',intervalMonths:selectedMonths.value,available:form.available,trial:{enabled:form.trialEnabled,days:form.trialEnabled?Number(form.trialDays):0},renewal:'manual'}
     savedAttempt ??={payload:{productCode:selected.value,label:form.label,billingType:'subscription',unit:form.unit,price:form.price.trim(),terms,expectedRevision:history.value.revision,scenario:scenario(),validUntil:Date.now()+Number(form.evidenceDays)*86400000,evidenceNote:form.evidenceNote,idempotencyKey:crypto.randomUUID()}}
-    const saved=await request.post<Reply<{priceVersionId:string}>>(base+'/versions',savedAttempt.payload);savedAttempt=undefined;await refresh();message.value='草稿已保存，尚未生效。需要确认发布。';if(review){const row=history.value.versions.find(v=>v.priceVersionId===saved.data.priceVersionId);if(row)openPublication(row)}
+    const saved = await request.post<Reply<{priceVersionId:string}>>(base+'/versions', savedAttempt.payload)
+    savedAttempt = undefined
+    savedEditor.value = {id: saved.data.priceVersionId, state: submitted}
+    await refresh()
+    message.value = '草稿已保存，尚未生效。需要确认发布。'
+    if (review && unchangedVersion.value) openPublication(unchangedVersion.value)
   }catch(e){error.value=e instanceof Error?e.message:'保存失败'}finally{busy.value=false}
 }
 async function publish(){
@@ -91,7 +120,7 @@ function addExpense(){if(expenses.value.length<12)expenses.value.push({label:'',
 watch(selected,()=>{withdrawAttempt=undefined;selectedMonths.value=1;resetEditor();contracts.value=[];contractTotal.value=0;contractPage.value=1;void loadContracts()})
 watch(selectedMonths,()=>{withdrawAttempt=undefined;resetEditor()})
 watch(contractPage,()=>void loadContracts())
-watch(()=>JSON.stringify([form,expenses.value,includeAi.value,ai]),()=>{savedAttempt=undefined;if(timer)clearTimeout(timer);controller?.abort();calculation.value=null;if(form.price.trim())timer=setTimeout(()=>void calculate(),400)})
+watch(editorState,()=>{savedAttempt=undefined;if(timer)clearTimeout(timer);controller?.abort();calculation.value=null;if(form.price.trim())timer=setTimeout(()=>void calculate(),400)})
 watch(publicationNote,()=>{publishAttempt=undefined})
 onMounted(async()=>{await refresh();const candidate=typeof route.query.product==='string'?route.query.product:new URLSearchParams(route.hash.slice(1)).get('product');if(candidate&&products.value.some(row=>row.priceProductCode===candidate))selected.value=candidate;if(product.value&&!form.label)resetEditor()})
 onBeforeUnmount(()=>{contractGeneration++;controller?.abort();if(timer)clearTimeout(timer);generation++})
@@ -103,7 +132,7 @@ onBeforeUnmount(()=>{contractGeneration++;controller?.abort();if(timer)clearTime
     <p v-if="error" role="alert" class="notice error">{{ error }}</p><p v-if="message" role="status" class="notice success">{{ message }}</p>
     <section class="card product-picker"><label>管理产品<select aria-label="管理产品" v-model="selected" :disabled="loading || busy"><option v-for="row in products" :key="row.priceProductCode" :value="row.priceProductCode">{{ row.name }}</option></select></label><span class="pill">{{ published ? '已有发布方案':'尚未定价' }}</span></section>
     <section class="plan-grid" aria-label="付款周期方案"><button v-for="row in product?.plans" :key="row.id" class="card plan-choice" :class="{chosen:selectedMonths===row.months}" :aria-pressed="selectedMonths===row.months" :disabled="busy || loading" @click="selectedMonths=row.months"><strong>{{ row.label }}</strong><span>{{ row.months }}个月使用权</span><b>{{ current(row)?.price ? displayPrice(current(row)!.price):'售价待定' }}</b><small>{{ !current(row)?'尚未发布':current(row)?.terms?.available?'已发布 · 可购买':'已停售' }}</small></button></section>
-    <section class="action-bar card"><p><strong>{{ periodText(selectedMonths) }} · 编辑不会立即生效</strong><br/><small>先保存草稿，再审核并确认发布。停售也需要确认，且保留已支付权益。</small></p><div><button class="secondary" :disabled="busy || !calculation || !canWrite" @click="save(false)">仅保存草稿</button><button class="primary" :disabled="busy || !calculation || !canWrite || !canPublish" @click="save(true)">审核并发布价格</button><button v-if="published?.terms?.available" class="secondary danger" :disabled="busy || !canWrite || !canPublish" @click="prepareWithdrawal">停售此周期方案</button></div></section>
+    <section class="action-bar card"><p><strong>{{ periodText(selectedMonths) }} · 编辑不会立即生效</strong><br/><small><template v-if="unchangedVersion">修订 {{ unchangedVersion.revision }} · 成本证据有效至 {{ date(unchangedVersion.validUntil) }}。审核沿用此修订。</template><template v-else>审核前先保存新草稿。发布与停售均须确认，已付权益保留。</template></small></p><div><button class="secondary" :disabled="busy || !calculation || !canWrite" @click="save(false)">仅保存草稿</button><button class="primary" :disabled="busy || loading || !calculation || !canWrite || !canPublish || unchangedVersion?.priceVersionId === history.publishedPriceId" @click="save(true)">审核并发布价格</button><button v-if="published?.terms?.available" class="secondary danger" :disabled="busy || !canWrite || !canPublish" @click="prepareWithdrawal">停售此周期方案</button></div></section>
     <div class="policy-grid">
       <section class="card"><h3>{{ periodText(selectedMonths) }}候选方案 · {{ selectedMonths }}个月总价</h3><div class="fields">
         <label>产品名称<input v-model="form.label" /></label><label>本周期总价（人民币）<input v-model="form.price" inputmode="decimal" placeholder="尚未决定，请输入候选售价" /></label>
@@ -123,10 +152,10 @@ onBeforeUnmount(()=>{contractGeneration++;controller?.abort();if(timer)clearTime
       <p v-if="calculation?.lossMaking || calculation && !calculation.meetsTarget" class="notice warning">候选售价尚未覆盖成本或达到目标贡献毛利率，请复核。</p>
     </section>
     <section class="card"><h3>保存与发布</h3><div class="fields"><label>成本证据有效天数<input v-model.number="form.evidenceDays" type="number" min="1" max="366" /></label><label class="wide">成本来源、日期、币种及判断依据<textarea v-model="form.evidenceNote" placeholder="至少10个字符；请说明人力、供应商与试用成本假设" /></label></div><button class="primary" :disabled="!canWrite || busy || !calculation" @click="save(false)">保存新方案草稿</button><p class="muted">草稿不生效。发布后，新购和手动续订按新方案报价。已确认的有效报价、已付周期和已开始的试用保持原有条件。</p></section>
-    <section class="card history"><h3>价格修订与发布记录</h3><p v-if="!history.versions.length" class="muted">此周期尚无价格修订。输入并确认发布后才会生效；其他周期独立管理。</p><table v-else><thead><tr><th>修订</th><th>价格与方式</th><th>试用</th><th>审核与状态</th><th>操作</th></tr></thead><tbody><tr v-for="row in history.versions" :key="row.priceVersionId"><td>{{ row.revision }}</td><td>{{ displayPrice(row.price) }} / {{ row.unit }}<small>{{ termsText(row.terms) }}</small></td><td>{{ trialText(row.terms) }}</td><td>{{ row.priceVersionId===history.publishedPriceId?'当前已发布':'历史 / 草稿' }}<small>{{ row.assessment.reviewRequired ?? '成本审核可用' }}</small></td><td><button class="text" @click="loadRevision(row)">载入编辑</button><button class="secondary" :disabled="!canPublish || busy || !row.terms || row.priceVersionId===history.publishedPriceId" @click="openPublication(row)">发布此方案</button></td></tr></tbody></table></section>
+    <section class="card history"><h3>价格修订与发布记录</h3><p v-if="!history.versions.length" class="muted">此周期尚无价格修订。输入并确认发布后才会生效；其他周期独立管理。</p><table v-else><thead><tr><th>修订</th><th>价格与方式</th><th>试用</th><th>审核与状态</th><th>操作</th></tr></thead><tbody><tr v-for="row in history.versions" :key="row.priceVersionId"><td>{{ row.revision }}</td><td>{{ displayPrice(row.price) }} / {{ row.unit }}<small>{{ termsText(row.terms) }}</small></td><td>{{ trialText(row.terms) }}</td><td>{{ row.priceVersionId===history.publishedPriceId?'当前已发布':'历史 / 草稿' }}<small>{{ row.assessment.reviewRequired ?? '成本审核可用' }}</small></td><td><button class="text" :disabled="busy || loading" @click="loadRevision(row)">载入编辑</button><button class="secondary" :disabled="!canPublish || busy || !row.terms || row.priceVersionId===history.publishedPriceId" @click="openPublication(row)">发布此方案</button></td></tr></tbody></table></section>
     <section class="card history"><h3>客户订阅记录</h3><p class="muted">每条记录关联公司用户、应用、已购买付款周期、成交金额和独立到期日。停售与改价不会改写这些记录。</p><p v-if="contractError" role="alert">{{ contractError }}</p><p v-else-if="!contracts.length">尚无已支付的订阅记录。</p><table v-else><thead><tr><th>客户</th><th>付款周期 / 金额</th><th>有效期</th><th>状态</th></tr></thead><tbody><tr v-for="row in contracts" :key="row.grantId"><td>{{ row.customerName }}<small>客户 #{{ row.customerId }}</small></td><td>{{ periodText(row.intervalMonths) }} / {{ amount(row.amountMinor) }}<small v-if="row.bundleQuoteId">组合报价 {{row.bundleQuoteId}} · 优惠 {{amount(row.discountMinor??'0')}}</small></td><td>{{ date(row.periodStart) }}<small>至 {{ date(row.periodEnd) }}</small></td><td>{{ row.status==='refunded'?'已退款':Date.now()<Number(row.periodStart)?'待生效':Date.now()<Number(row.periodEnd)?'有效':'已到期' }}</td></tr></tbody></table><div class="pager"><button class="secondary" :disabled="contractPage<=1" @click="contractPage--">上一页</button><span>第{{ contractPage }}页 / 共{{ contractTotal }}条</span><button class="secondary" :disabled="contractPage*20>=contractTotal" @click="contractPage++">下一页</button></div></section>
-    <div v-if="publication" class="modal-mask"><section role="dialog" aria-modal="true" aria-label="确认发布方案" class="modal card"><h3>{{ publication.terms?.available?'确认发布价格':'确认停售方案' }}</h3><p>{{ product?.name }} · {{ displayPrice(publication.price) }} / {{ publication.unit }}</p><p>{{ termsText(publication.terms) }} · {{ trialText(publication.terms) }}</p><p v-if="!publication.assessment.eligibleForSale" class="notice warning">成本审核未通过或已过期。可发布参考展示，但试用与购买报价将被后端阻止。</p><p>发布后，仅所选应用和周期的新购、手动续订使用新方案。已确认的报价在有效期内仍按原价结算。已付周期不补差价，到期日不变。此操作不会开启收款或自动续费。</p><label>发布原因<textarea v-model="publicationNote" placeholder="至少5个字符" /></label><label class="check"><input v-model="confirmed" type="checkbox" />我已核对应用、付款周期、总价和可购买状态</label><footer><button class="secondary" :disabled="busy" @click="publication=null">取消</button><button class="primary" :disabled="busy || !confirmed || publicationNote.trim().length<5" @click="publish">{{ publication.terms?.available?'确认发布价格并生效':'确认停售并生效' }}</button></footer></section></div>
-  <ReferralPricing v-if="auth.role==='developer'&&canWrite&&canPublish&&products.length===3"/>
+    <div v-if="publication" class="modal-mask"><section role="dialog" aria-modal="true" aria-label="确认发布方案" class="modal card"><h3>{{ publication.terms?.available?'确认发布价格':'确认停售方案' }}</h3><p>{{ product?.name }} · {{ displayPrice(publication.price) }} / {{ publication.unit }}</p><p>价格修订 {{ publication.revision }}</p><p>成本证据有效至 {{ date(publication.validUntil) }}</p><p>{{ termsText(publication.terms) }} · {{ trialText(publication.terms) }}</p><p v-if="!publication.assessment.eligibleForSale" class="notice warning">成本审核未通过或已过期。可发布参考展示，但试用与购买报价将被后端阻止。</p><p>发布后，仅所选应用和周期的新购、手动续订使用新方案。已确认的报价在有效期内仍按原价结算。已付周期不补差价，到期日不变。此操作不会开启收款或自动续费。</p><label>发布原因<textarea v-model="publicationNote" placeholder="至少5个字符" /></label><label class="check"><input v-model="confirmed" type="checkbox" />我已核对应用、付款周期、总价和可购买状态</label><footer><button class="secondary" :disabled="busy" @click="publication=null">取消</button><button class="primary" :disabled="busy || !confirmed || publicationNote.trim().length<5" @click="publish">{{ publication.terms?.available?'确认发布价格并生效':'确认停售并生效' }}</button></footer></section></div>
+  <ReferralPricing v-if="auth.staffRewardsEnabled&&auth.role==='developer'&&canWrite&&canPublish&&products.length===3"/>
   <BundlePricing v-if="!auth.isReadOnlyReviewer" :products="products"/>
 </main>
 </template>

@@ -8,7 +8,7 @@ export function operatorUser(operator: PlatformOperator) {
   const role = roleOf(operator);
   const permissions = operator.readOnlyReviewer ? ['staff:review', 'menu:home', 'menu:pricing', 'pricing:read'] :
     [...defaultBackOfficeRolePermissions[role], ...(operator.pricingPermissions ?? []).map(permission => 'pricing:' + permission)];
-  return { id: operator.id, username: operator.id, displayName: operator.displayName ?? (role === 'developer' ? '公司所有者' : '公司管理员'), role, permissions, accountScope: 'personal' };
+  return { id: operator.id, username: operator.ownerLogin?.email ?? operator.id, displayName: operator.displayName ?? (role === 'developer' ? '公司所有者' : '公司管理员'), role, permissions, accountScope: 'personal' };
 }
 // Adapter to the owner's existing full console DTOs. Financial calculations and
 // ledger implementations remain the existing Credits core.

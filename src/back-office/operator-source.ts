@@ -44,6 +44,8 @@ export function operatorFingerprint(operator: PlatformOperator): string {
   const identity:unknown[]=[operator.id,operator.token,operator.role ?? 'developer',[...operator.applications].sort(),operator.subject ?? null];
   if(operator.pricingPermissions)identity.push([...operator.pricingPermissions].sort());
   if(operator.displayName!==undefined)identity.push(['displayName',operator.displayName]);
+  if(operator.ownerLogin)identity.push(['ownerLogin',operator.ownerLogin.email,
+    'subjectHash' in operator.ownerLogin ? operator.ownerLogin.subjectHash : operator.ownerLogin.invitationHash]);
   if(operator.readOnlyReviewer)identity.push('readOnlyReviewer');
   return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }

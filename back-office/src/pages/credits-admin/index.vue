@@ -2919,7 +2919,7 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
         <p v-if="lastError" class="admin-error">{{ lastError }}</p>
         <p v-if="interactionFeedback" class="admin-feedback">{{ interactionFeedback }}</p>
 
-        <SubscriptionBenefits v-if="!authStore.isReadOnlyReviewer && activeRoleDashboardPage" />
+        <SubscriptionBenefits v-if="authStore.staffRewardsEnabled && !authStore.isReadOnlyReviewer && activeRoleDashboardPage" />
         <section
           v-if="platformDashboard && activeRoleDashboardPage"
           :id="activeRole === 'developer' ? 'developer-dashboard' : 'admin-dashboard'"

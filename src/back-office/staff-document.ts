@@ -43,6 +43,10 @@ export function parseStaffDocument(raw: string): StaffDocument {
     !(factor.enrollmentExpiresAt === null ? integer(factor.lastStep) : integer(factor.enrollmentExpiresAt) && factor.lastStep === null) ||
     !Array.isArray(factor.failures) || factor.failures.length > 5 || !factor.failures.every(integer)) ||
     new Set(factors.map(factor => factor.operatorId)).size !== factors.length)) throw new Error('Invalid staff authenticator state');
+  for(const op of document.operators)if(op.ownerLogin) {
+    const factor=factors?.find(f=>f.operatorId===op.id);
+    if(!factor||Boolean(factor.invited)!==('invitationHash' in op.ownerLogin))throw new Error('Owner login and enrollment state disagree');
+  }
   if(document.auditOutbox !== undefined && (!Array.isArray(document.auditOutbox) || document.auditOutbox.length>64 || document.auditOutbox.some(e=>!e || Object.keys(e).sort().join(',')!=='action,actorId,at,details,id,reason,targetId' || !/^[a-f0-9-]{36}$/.test(e.id) || !integer(e.at) || !/^[A-Za-z0-9_-]{1,64}$/.test(e.actorId) || !/^(owner|staff)\.[a-z_]{1,40}$/.test(e.action) || !/^[A-Za-z0-9_-]{1,64}$/.test(e.targetId) || typeof e.reason!=='string' || e.reason.length>300 || !e.details || typeof e.details!=='object' || Array.isArray(e.details) || Object.keys(e.details).some(k=>!['displayName','applications','pricingPermissions','previousStatus','status'].includes(k)) || JSON.stringify(e.details).length>1000))) throw new Error('Invalid staff audit outbox');
   if(document.ownerCreations !== undefined && (!Array.isArray(document.ownerCreations) || document.ownerCreations.length>16 || document.ownerCreations.some(e=>!e || !/^[a-f0-9-]{36}$/.test(e.key) || !hash(e.requestHash) || !/^[A-Za-z0-9_-]{1,64}$/.test(e.actorId) || !/^[A-Za-z0-9_-]{1,64}$/.test(e.targetId) || !/^[a-f0-9-]{36}$/.test(e.eventId)))) throw new Error('Invalid owner creation receipt');
   const state = document.ownerRecovery;

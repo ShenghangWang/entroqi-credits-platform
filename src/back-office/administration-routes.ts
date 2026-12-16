@@ -21,12 +21,13 @@ export function registerAdministrationRoutes(app:FastifyInstance,db:Database,sou
   });
   const unclaimed = canCreateOwner ? doc.operators.filter(op => op.readOnlyReviewer && !doc.totpFactors?.some(f => f.operatorId === op.id))
     .map(op => ({ id: op.id, displayName: op.displayName ?? op.id })) : [];
-  return { managed: source.managed, canCreateOwner, owners, unclaimed };
+  return { managed: source.managed, canCreateOwner, owners, unclaimed,
+    ...(totp?.identity?{companyOwners:true,linked:!!access.caller(req)!.ownerLogin}:{}) };
  }));
  const creatorGuard = async (req:FastifyRequest, reply:FastifyReply) => {
   await guard(req,reply);
   if (reply.sent) return;
-  if (!source.file || !totp?.canInvite(access.caller(req)!) || !access.sessionFactor(req)) {
+  if (!source.file || !totp?.canInvite(access.caller(req)!) || (totp.identity && !access.caller(req)!.ownerLogin) || !access.sessionFactor(req)) {
     return reply.code(403).send({ message: '无权创建所有者。' });
   }
   if (!throttle.take(access.caller(req)!.id)) return reply.header('Retry-After','60').code(429).send({message:'尝试过于频繁，请稍后重试。'});
@@ -36,6 +37,7 @@ export function registerAdministrationRoutes(app:FastifyInstance,db:Database,sou
   required:['idempotencyKey','username','displayName','currentCredential','code','reason','mode','confirmed'],
   properties:{
    idempotencyKey:{type:'string',pattern:'^[a-f0-9-]{36}$'}, username:{type:'string',pattern:'^[A-Za-z0-9_-]{3,64}$'},
+   email:{type:'string',maxLength:254},initialPassword:{type:'string',minLength:14,maxLength:128},
    displayName:{type:'string',minLength:1,maxLength:80}, currentCredential:{type:'string',maxLength:128},
    code:{type:'string',pattern:'^[0-9]{6}$'}, reason:{type:'string',minLength:8,maxLength:300},
    mode:{enum:['create','replace-reviewer','reissue']}, confirmed:{const:true}

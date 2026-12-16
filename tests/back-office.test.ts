@@ -20,7 +20,7 @@ it('exchanges operator credentials for HttpOnly sessions and rejects role forger
     const cookie = setCookie.split(';')[0]!;
     for(const retired of ['agents','agent/overview','agent/transactions','commission-policy','agent-policy-overrides','settlement-applications']){
       const response=await app.inject({url:'/api/v1/platform/'+retired,headers:{cookie}});
-      expect([404,409]).toContain(response.statusCode);
+      expect(response.statusCode).toBe(404);
     }
     expect((await app.inject({ url: '/api/v1/auth/me', headers: { cookie } })).statusCode).toBe(200);
     expect((await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers: { cookie, origin: 'http://untrusted.example' } })).statusCode).toBe(403);

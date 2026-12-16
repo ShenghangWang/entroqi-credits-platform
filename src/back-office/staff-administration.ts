@@ -1,3 +1,4 @@
+import {ownerEmail, validInvitationPassword, matchesOwner, invitationHash} from './company-owner.js';
 import { randomUUID, randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { atomicReplace, withLock } from './credential-maintenance.js';
 import { readPrivateFile, operatorFingerprint } from './operator-source.js';
@@ -16,6 +17,8 @@ import { DomainError } from '../domain/errors.js';
 export interface CreateOwnerInput {
   idempotencyKey: string;
   username: string;
+  email?: string;
+  initialPassword?: string;
   displayName: string;
   currentCredential: string;
   code: string;
@@ -34,21 +37,39 @@ export async function createOwner(file: string, actor: PlatformOperator, input: 
     input.confirmed !== true || typeof input.currentCredential !== 'string' || !/^\d{6}$/.test(input.code)) {
     throw new BadRequestError('请核对账号、姓名、验证码和操作原因，并确认授权。');
   }
+  const identity=proof.totp.identity;
+  const email=ownerEmail(input.email);
+  let pending:{email:string;invitationHash:string}|undefined;
+  if(identity) {
+    if(!email || email===identity.creatorEmail || !validInvitationPassword(input.initialPassword) ||
+        input.initialPassword===input.currentCredential || input.currentCredential===actor.token ||
+        input.currentCredential.length<10 || !actor.ownerLogin ||
+        !('subjectHash' in actor.ownerLogin) || reserved.includes(input.currentCredential) ||
+        reserved.includes(input.initialPassword) || input.initialPassword===actor.token)
+      throw new ForbiddenError('请核对公司账号密码、受邀邮箱和独立的临时密码。');
+    const before=await proof.totp.preflight(actor,input.code,false);
+    if(before.kind==='limited')throw new DomainError('验证次数过多，请稍后重试。','limited');
+    if(before.kind!=='accepted'||before.factor!==proof.factor || !await matchesOwner(actor,input.currentCredential,identity))
+      throw new ForbiddenError('请核对公司账号密码、受邀邮箱和独立的临时密码。');
+    pending={email,invitationHash:await invitationHash(input.initialPassword)};
+  } else if(actor.ownerLogin || input.email!==undefined || input.initialPassword!==undefined) {
+    throw new BadRequestError('公司账号登录尚未配置。');
+  }
   return withLock(file, async () => {
     const doc = parseStaffDocument(await readPrivateFile(file));
     const current = doc.operators.find(op => op.id === actor.id);
     const active = doc.totpFactors?.find(f => f.operatorId === actor.id && f.enrollmentExpiresAt === null);
     if (!current || !proof.totp.canInvite(current) || !active || active.encryptedSeed !== proof.factor ||
-        operatorFingerprint(current) !== operatorFingerprint(actor) || !equalCredential(current.token, input.currentCredential) ||
+        operatorFingerprint(current) !== operatorFingerprint(actor) || (!identity && !equalCredential(current.token, input.currentCredential)) ||
         doc.ownerCreations?.some(row => row.targetId === actor.id)) {
       throw new ForbiddenError('请使用原所有者的有效会话和凭证。');
     }
     const { username, mode, idempotencyKey } = input;
     const displayName = input.displayName.trim(), reason = input.reason.trim();
-    if ([...doc.operators.map(op => op.token), ...reserved, input.code].some(secret => displayName.includes(secret) || reason.includes(secret) || username.includes(secret))) {
+    if ([...doc.operators.map(op => op.token), ...reserved, input.code, input.currentCredential,...(input.initialPassword?[input.initialPassword]:[])].some(secret => displayName.includes(secret) || reason.includes(secret) || username.includes(secret) || email?.includes(secret))) {
       throw new BadRequestError('请勿在账号、姓名或记录中填写凭证或验证码。');
     }
-    const requestHash = createHash('sha256').update(JSON.stringify({ username, displayName, reason, mode })).digest('hex');
+    const requestHash = createHash('sha256').update(JSON.stringify({ username, displayName, reason, mode, email })).digest('hex');
     const prior = doc.ownerCreations?.find(row => row.actorId === current.id && row.key === idempotencyKey);
     if (prior) {
       if (prior.requestHash !== requestHash) throw new ConflictError('重复请求与原操作不一致。');
@@ -56,6 +77,8 @@ export async function createOwner(file: string, actor: PlatformOperator, input: 
     }
     const now = Date.now();
     const target = doc.operators.find(op => op.id.toLowerCase() === username.toLowerCase());
+    if(pending && (doc.operators.some(op=>op.id!==username && op.ownerLogin?.email===email) ||
+        mode==='reissue' && target?.ownerLogin?.email!==email))throw new ConflictError('受邀邮箱已使用或与原邀请不符。');
     const factor = doc.totpFactors?.find(f => f.operatorId === target?.id);
     if (mode === 'create' ? target || doc.operators.length >= 16 :
         !target || target.id !== username || target.id === current.id || (mode === 'replace-reviewer'
@@ -74,7 +97,7 @@ export async function createOwner(file: string, actor: PlatformOperator, input: 
     if ([...reserved, ...doc.operators.map(op => op.token)].some(token => equalCredential(token, credential))) {
       throw new ConflictError('无法签发独立凭证，请重试。');
     }
-    const created: PlatformOperator = { id: username, displayName, token: credential, role: 'developer',
+    const created: PlatformOperator = { id: username, displayName, token: credential, role: 'developer', ...(pending?{ownerLogin:pending}:{}),
       applications: [...current.applications], ...(current.pricingPermissions ? { pricingPermissions: [...current.pricingPermissions] } : {}) };
     if (target) doc.operators[doc.operators.indexOf(target)] = created;
     else doc.operators.push(created);
@@ -87,6 +110,6 @@ export async function createOwner(file: string, actor: PlatformOperator, input: 
     doc.ownerCreations = (doc.ownerCreations ?? []).filter(receipt => receipt.targetId !== username);
     doc.ownerCreations.push({ key: idempotencyKey, actorId: current.id, requestHash, targetId: username, eventId: event.id });
     await atomicReplace(file, serializeStaffDocument(doc));
-    return { ownerId: username, eventId: event.id, replayed: false as const, credential, ...invitation };
+    return { ownerId: username, eventId: event.id, replayed: false as const, ...(pending?{email:pending.email}:{credential}), ...invitation };
   }, 2000);
 }

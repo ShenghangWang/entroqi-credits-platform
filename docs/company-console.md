@@ -12,11 +12,21 @@ Configure distinct strong product tokens for `simulation`, `atlas-simulation`, `
 
 ## Staff access
 
+### Review a saved price
+
+Select **定价与收费方案 → 管理产品 → 价格修订与发布记录 → 发布此方案** for the intended revision. Reviewing an unchanged loaded draft must keep its revision, cost evidence and expiry. The confirmation identifies the product, revision, period, amount, trial and availability. Canceling review leaves the original offer untouched. A changed editor creates a separate draft before confirmation. A newer unpublished draft does not supersede the published revision.
+
+### Company owner sign-in
+
+When enabled on the dedicated staff host, each owner uses the same company account as the products. Keep a stable staff ID, an explicit company subject binding and an independent authenticator. Never link by a matching address alone. Verify the original operator's credential, personal company password and current factor before the first binding. Only the configured original owner can invite or replace an unclaimed reviewer. Other owners inherit all ordinary owner and pricing scopes. Attest each privileged change with fresh credentials.
+
+The creator supplies a new owner’s email, display name and temporary invitation password. The recipient registers their company account independently, scans the QR in Microsoft Authenticator and activates with the invitation password, their personal company password and the code. Respect the company login cooldown. When prompted, wait a minute and supply a fresh authenticator code. Discard the temporary verifier on activation. Use a fresh code to sign in. The 15-minute invitation cannot replace an active account. Keep the protected staff file, independent factor key, audit and SSH recovery procedures. No customer password database in Credits.
+
 ### Named owner invitations
 
 An authorized administrator sets `CREDITS_STAFF_CREATOR_ID` to one existing owner's exact, stable login ID on the authenticator service. Check that person's enrollment before enabling invitations. Empty configuration disables creation. Never infer authority from list order, display name, current browser or the general owner role. The login and session responses expose a capability only to that account. Recheck identity, scope, credential, active factor, fresh code and the request origin at the server before changing the managed authority. Only the designated account sees **所有者与操作记录 → 创建公司所有者**. Other named owners keep their own pricing and audit rights and cannot delegate.
 
-Each invitation issues a fresh credential and a 15-minute Authenticator QR together in one locked change with its audit record. Show them once with separate delivery instructions. A pending account cannot sign in. Confirmation consumes a code without issuing a session. Sign in with the next code. Only an explicitly selected, never-enrolled reviewer can be replaced with an owner invitation. Do not silently elevate an existing account. Reissue only expired, unclaimed invitations, replacing both secrets. Active account recovery remains an audited administrator operation. The HTTPS site exposes only invitation activation. Staging or replacing an existing authenticator stays on loopback.
+In company mode, the creator chooses the temporary password and the server returns only the QR and enrollment details. For the independent operator mode the server issues a fresh credential. Both modes create a 15-minute Authenticator QR and audit the invitation in one locked change. Deliver the QR separately from the temporary password or generated credential. A pending account cannot sign in. Confirmation consumes a code without issuing a session. Sign in with the next code. Only an explicitly selected, never-enrolled reviewer can be replaced with an owner invitation. Do not silently elevate an existing account. Reissue only expired, unclaimed invitations, replacing both secrets. Active account recovery remains an audited administrator operation. The HTTPS site exposes only invitation activation. Staging or replacing an existing authenticator stays on loopback.
 
 `CREDITS_PLATFORM_OPERATORS` is a JSON array of `{id,token,applications}`. Each ID must be unique and stable for its staff identity; each token must be a dedicated43–128character URL-safe random credential, distinct from product/authority credentials. Each scope must be one of the three registered applications. Example shape: `[{"id":"company-owner","token":"GENERATE_A_PRIVATE_TOKEN","applications":["simulation","atlas-simulation","atlas-ai"]}]`. The short placeholder deliberately fails validation; generate the real secret privately. An empty array leaves the console/routes absent.
 
@@ -40,6 +50,8 @@ Use **定价与收费方案** to save a draft, load it from **价格修订与发
 Review stale selections again. Never charge a difference for an existing term. The payment time must be inside the original quote window even if verification arrives later.
 
 ## Referral and subscription controls
+
+On the dedicated staff service these optional panels require the [upgraded database and explicit setting](deployment.md#staff-database-compatibility). Only enable them with the corresponding staff scopes and grants.
 
 Customers register through the company account service. The previous agent role has no login, menu or provisioning authority. An ordinary customer can earn rewards without staff permissions. The customer profile uses the authenticated product session and never opens the staff console.
 
