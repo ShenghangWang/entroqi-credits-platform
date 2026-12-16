@@ -22,7 +22,7 @@ The login and administration routes load on demand; original charts load when th
 
 ## Preserved policies and actual capabilities
 
-[The policy map](../docs/current-state-and-policy-map.md) connects the historical host-app work to current standalone capabilities. Original Owner/Admin/Agent hierarchy, creation/commission helpers and forms remain preserved. Staff-assisted creation and editable policy persistence still require company-identity/audit integration; unavailable controls remain honestly read-only. Regular users self-register through company identity. Named-owner creation is implemented with reauthentication/audit; agents default off and confer no purchased app access.
+[The policy map](../docs/current-state-and-policy-map.md) connects the original UI to current authority. The active console supports owners and admins. Referral participants use customer identity and have no staff login. See [the two independent eligibility settings](../docs/company-console.md#referral-and-subscription-controls) for the owner and admin controls. Preserve past accounting records and the original source history. Named-owner creation has separate reauthentication and audit.
 
 ## Verification
 

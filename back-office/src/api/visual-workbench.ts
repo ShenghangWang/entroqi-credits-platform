@@ -16,7 +16,7 @@ function unwrapApiResponse<T>(response: ApiResponse<T>) {
   return response.data
 }
 
-// ===================== Reusable Credits Platform 代理接口 =====================
+// ===================== Reusable Credits Platform API =====================
 // 详见 文档/积分文档.md 第 2/8 节。
 // 当前用户的积分账户身份由服务端根据登录凭证解析，前端不发送计费身份头。
 
@@ -144,11 +144,6 @@ export interface CreditsCustomerProfile {
   displayName: string
   phone?: string | null
   role: string
-  agents?: Array<{
-    userId: string
-    username: string
-    displayName: string
-  }>
   creditsUserId: number | string
   creditsTotalBalance?: string | number | null
   creditsAvailableBalance?: string | number | null
@@ -191,51 +186,7 @@ export interface CreditsAdminOverview {
   customerProfiles: CreditsCustomerProfile[]
 }
 
-export interface AgentOperationsCustomer {
-  id: string
-  applicationCode: string
-  relationType: string
-  status: string
-  createdAt: string
-  customerUserId: string
-  customerUsername: string
-  customerDisplayName: string
-  customerPhone?: string | null
-  customerCreditsUserId: number | string
-  createdByUserId?: string | null
-  createdByUsername?: string | null
-  createdByDisplayName?: string | null
-  createdByRole?: string | null
-  creditsAvailableBalance?: number | string | null
-  creditsTotalBalance?: number | string | null
-  creditsCurrency?: string | null
-  totalTopUpCredits?: number | string
-  totalConsumedCredits?: number | string
-  consumptionTransactionCount?: number | string
-  lastConsumedAt?: string | null
-  lastTopUpAt?: string | null
-  userType?: {
-    code: 'active' | 'potential' | 'low_frequency' | string
-    label: string
-  }
-}
-
-export interface UpdateAgentCustomerProfilePayload {
-  displayName: string
-  phone?: string | null
-  agentUserId?: string
-}
-
-export interface UpdateAgentCustomerProfileResult {
-  relationId: string
-  customerUserId: string
-  customerUsername: string
-  customerDisplayName: string
-  customerPhone: string | null
-  applicationCode: string
-}
-
-export interface AgentCustomerLedgerTransaction {
+export interface CustomerLedgerTransaction {
   id: number | string
   relationId?: string
   customerUserId?: string
@@ -267,8 +218,8 @@ export interface AgentCustomerLedgerTransaction {
   createdAt: string
 }
 
-export interface AgentCustomerLedger {
-  customer: AgentOperationsCustomer & {
+export interface CustomerLedger {
+  customer: CreditsCustomerProfile & {
     accountScope?: 'personal' | 'tenant' | string
     creditsTenantId?: number | string | null
     enterpriseTenantId?: string | null
@@ -277,16 +228,11 @@ export interface AgentCustomerLedger {
     enterpriseAccountRole?: 'personal' | 'team' | string
   }
   account: CreditsAccount | null
-  transactions: AgentCustomerLedgerTransaction[]
+  transactions: CustomerLedgerTransaction[]
 }
 
-export interface AgentTransactionsLedger {
-  agent: {
-    userId: string
-    username: string
-    displayName: string
-  }
-  transactions: AgentCustomerLedgerTransaction[]
+export interface LedgerInsights {
+  transactions: CustomerLedgerTransaction[]
   page?: number
   pageSize?: number
   total?: number
@@ -313,154 +259,16 @@ export interface AgentTransactionsLedger {
 
 export interface PlatformTransactionsLedger {
   scope: 'global'
-  transactions: AgentCustomerLedgerTransaction[]
+  transactions: CustomerLedgerTransaction[]
   page?: number
   pageSize?: number
   total?: number
-  transactionInsights?: AgentTransactionsLedger['transactionInsights']
-}
-
-export interface AgentOperationsLead {
-  id: string
-  applicationCode: string
-  customerName: string
-  phone?: string | null
-  source?: string | null
-  stage: string
-  expectedPoints: number
-  note?: string | null
-  status: string
-  createdAt: string
-  updatedAt: string
-}
-
-export interface AgentOperationsCommissionPreview {
-  id: string
-  applicationCode: string
-  period: string
-  consumedPoints: number
-  topUpCredits?: number
-  commissionRate: number
-  commissionPoints: number
-  status: string
-  settlementId?: string | null
-  customerUserId?: string | null
-  customerUsername?: string | null
-  customerDisplayName?: string | null
-  topUpTransactions?: AgentOperationsTopUpTransaction[]
-  createdAt: string
-}
-
-export interface AgentOperationsTopUpTransaction {
-  id: number | string
-  createdAt: string
-  txnType: string
-  points: number
-  paymentOrderId?: number | null
-  bizType?: string | null
-  bizId?: string | null
-  remark?: string | null
-}
-
-export interface AgentOperationsSettlementBill {
-  id: string
-  period: string
-  totalCommissionPoints: number
-  status: string
-  requestedAt?: string | null
-  confirmedAt?: string | null
-  paidAt?: string | null
-  createdAt: string
-}
-
-export interface AgentOperationsMaterial {
-  id: string
-  title: string
-  category: string
-  applicationCode?: string | null
-  url: string
-  status: string
-  sortOrder: number
-}
-
-export interface AgentOperationsTicket {
-  id: string
-  subject: string
-  category: string
-  priority: string
-  status: string
-  lastMessage?: string | null
-  createdAt: string
-  updatedAt: string
-}
-
-export interface AgentOperationsOverview {
-  agent: {
-    userId: string
-    username: string
-    displayName: string
-    depositBalance?: number | string | null
-    depositCurrency?: string | null
-    applications?: string[]
-  }
-  metrics: {
-    customerCount: number
-    activeLeadCount: number
-    previewCommissionPoints: number
-    draftSettlementCount: number
-    openTicketCount: number
-  }
-  customers: AgentOperationsCustomer[]
-  customerInsights?: {
-    topTopUpCustomers: Array<{
-      relationId: string
-      customerUserId: string
-      customerUsername: string
-      customerDisplayName: string
-      customerPhone?: string | null
-      applicationCode: string
-      totalTopUpCredits: number | string
-    }>
-    userTypeDistribution: Array<{
-      code: 'active' | 'potential' | 'low_frequency' | string
-      label: string
-      description: string
-      count: number
-    }>
-    generatedAt: string
-  }
-  leads: AgentOperationsLead[]
-  commissionPreviews: AgentOperationsCommissionPreview[]
-  settlementBills: AgentOperationsSettlementBill[]
-  materials: AgentOperationsMaterial[]
-  tickets: AgentOperationsTicket[]
-}
-
-export interface PlatformSettlementApplication {
-  id: string
-  agentUserId: string
-  agentUsername: string
-  agentDisplayName: string
-  period: string
-  totalCommissionPoints: number
-  status: string
-  requestedAt?: string | null
-  approvedByUserId?: string | null
-  approvedByUsername?: string | null
-  approvedByDisplayName?: string | null
-  approvedByRole?: string | null
-  confirmedAt?: string | null
-  paidAt?: string | null
-}
-
-export interface PlatformSettlementApplicationList {
-  items: PlatformSettlementApplication[]
+  transactionInsights?: LedgerInsights['transactionInsights']
 }
 
 export interface PlatformDashboardMetricSet {
   linkedCustomerCount: number
   customerAccountCount: number
-  activeAgentCount: number
   activeLeadCount: number
   openTicketCount: number
   draftSettlementCount: number
@@ -495,8 +303,8 @@ export interface PlatformDashboardPlanDistributionItem {
 }
 
 export interface PlatformDashboard {
-  role: 'developer' | 'admin' | 'agent' | string
-  scope: 'global_back_office_scope' | 'own_agent_scope' | string
+  role: 'developer' | 'admin' | string
+  scope: 'global_back_office_scope' | string
   generatedAt: string
   metrics: PlatformDashboardMetricSet
   trends: PlatformDashboardTrendEvent[]
@@ -509,34 +317,6 @@ export interface PlatformDashboard {
   notes: string[]
 }
 
-export interface PlatformAgentProfile {
-  userId: string
-  username: string
-  displayName: string
-  phone?: string | null
-  creditsUserId?: number | string | null
-  creditsAvailableBalance?: number | string | null
-  creditsTotalBalance?: number | string | null
-  creditsCurrency?: string | null
-  depositBalance?: number | string | null
-  depositCurrency?: string | null
-  status: string
-  assignmentStatus: string
-  assignedByUserId?: string | null
-  assignedByUsername?: string | null
-  assignedByDisplayName?: string | null
-  customerCount: number
-  leadCount: number
-  openTicketCount: number
-  applications: string[]
-  createdAt: string
-  updatedAt: string
-}
-
-export interface PlatformAgentList {
-  items: PlatformAgentProfile[]
-}
-
 export interface PlatformAdminPolicyOverride {
   userId: string
   username: string
@@ -546,9 +326,7 @@ export interface PlatformAdminPolicyOverride {
   creditsTotalBalance?: number | string | null
   creditsCurrency?: string | null
   developerAllowsCreateUsers: boolean
-  developerAllowsCreateAgents: boolean
   effectiveCanCreateUsers: boolean
-  effectiveCanCreateAgents: boolean
   updatedByUserId?: string | null
   updatedAt?: string | null
 }
@@ -557,68 +335,7 @@ export interface PlatformAdminPolicyOverrideList {
   items: PlatformAdminPolicyOverride[]
 }
 
-export interface PlatformAgentPolicyOverride {
-  userId: string
-  username: string
-  displayName: string
-  phone?: string | null
-  creditsAvailableBalance?: number | string | null
-  creditsTotalBalance?: number | string | null
-  creditsCurrency?: string | null
-  depositBalance?: number | string | null
-  depositCurrency?: string | null
-  applications: string[]
-  assignedByUserId?: string | null
-  assignedByUsername?: string | null
-  assignedByDisplayName?: string | null
-  commissionRate: number
-  developerAllowsCreateUsers: boolean
-  developerDisabledCreateUsers: boolean
-  effectiveCanCreateUsers: boolean
-  updatedByUserId?: string | null
-  updatedAt?: string | null
-}
-
-export interface PlatformAgentPolicyOverrideList {
-  items: PlatformAgentPolicyOverride[]
-}
-
-export interface AgentDepositAdjustmentResult {
-  agentUserId: string
-  direction: 'increase' | 'decrease'
-  amount: number
-  balanceBefore: number
-  balanceAfter: number
-  currency: string
-  transactionId: string
-}
-
-export interface AgentOperationMutationResult {
-  id: string
-  agentUserId: string
-  status?: string
-}
-
-export interface CommissionPolicy {
-  currency: string
-  creditsPerRmb: number
-  commissionRate: number
-  commissionBase: string
-  settlementDayOfMonth: number
-  settlementPeriod: string
-  settlementStatusFlow: string[]
-  refundHandling: string
-  sourceOfTruth: {
-    rechargeOrders: string
-    paymentOrders: string
-    creditTransactions: string
-    commissionPreview: string
-    settlementWorkflow: string
-  }
-  notes: string[]
-}
-
-export type PlatformUserTargetRole = 'admin' | 'agent' | 'user'
+export type PlatformUserTargetRole = 'admin' | 'user'
 
 export type PlatformUserPlanCode = string
 
@@ -680,11 +397,6 @@ export interface PlatformUserCreationResult {
     applicationCode: string
     userId: string
   }
-  agentRelation: {
-    id: string
-    agentUserId: string
-    customerUserId: string
-  } | null
   policyDecision: {
     allowed: boolean
     reason: string
@@ -725,41 +437,6 @@ export interface PlatformUserApplicationConnectResult {
     displayName: string
     role: string
     status: string
-  }
-}
-
-export interface PlatformUserPromotionResult {
-  user: {
-    id: string
-    username: string
-    displayName: string
-    phone: string | null
-    role: 'agent'
-    creditsUserId: number | string | null
-    accountScope: string
-  }
-  backOfficeRoleAssignment: {
-    id: string
-    userId: string
-    roleCode: 'agent'
-    status: 'active'
-  }
-  policyDecision: {
-    allowed: boolean
-    reason: string
-  }
-}
-
-export interface PlatformAgentDisableResult {
-  disabled: boolean
-  user: {
-    id: string
-    username: string
-    displayName: string
-    role: 'user'
-    creditsUserId: number | string | null
-    status: string
-    applications?: string[]
   }
 }
 
@@ -909,123 +586,7 @@ export async function getCreditsAdminOverview(): Promise<CreditsAdminOverview> {
   }
 }
 
-export async function getAgentOperationsOverview(params?: {
-  agentUserId?: string
-}): Promise<AgentOperationsOverview> {
-  const response = await request.get<ApiResponse<AgentOperationsOverview>>(
-    '/platform/agent/overview',
-    { params },
-  )
-  const payload = unwrapApiResponse(response)
-  return {
-    ...payload,
-    customers: (payload.customers ?? []).map((item) => ({
-      ...item,
-      totalTopUpCredits: parseCreditsNumber(item.totalTopUpCredits ?? 0),
-      totalConsumedCredits: parseCreditsNumber(item.totalConsumedCredits ?? 0),
-      consumptionTransactionCount: parseCreditsNumber(item.consumptionTransactionCount ?? 0),
-    })),
-    customerInsights: payload.customerInsights
-        ? {
-          ...payload.customerInsights,
-          topTopUpCustomers: (payload.customerInsights.topTopUpCustomers ?? []).map((item) => ({
-            ...item,
-            totalTopUpCredits: parseCreditsNumber(item.totalTopUpCredits),
-          })),
-        }
-      : undefined,
-    commissionPreviews: (payload.commissionPreviews ?? []).map((item) => ({
-      ...item,
-      consumedPoints: parseCreditsNumber(item.consumedPoints),
-      topUpCredits: parseCreditsNumber(item.topUpCredits ?? item.consumedPoints),
-      commissionRate: Number(item.commissionRate ?? 0),
-      commissionPoints: parseCreditsNumber(item.commissionPoints),
-      topUpTransactions: (item.topUpTransactions ?? []).map((transaction) => ({
-        ...transaction,
-        points: parseCreditsNumber(transaction.points),
-      })),
-    })),
-    settlementBills: (payload.settlementBills ?? []).map((item) => ({
-      ...item,
-      totalCommissionPoints: parseCreditsNumber(item.totalCommissionPoints),
-    })),
-  }
-}
-
-export async function getAgentCustomerLedger(
-  relationId: string,
-  params?: { agentUserId?: string },
-): Promise<AgentCustomerLedger> {
-  const response = await request.get<ApiResponse<AgentCustomerLedger>>(
-    `/platform/agent/customers/${encodeURIComponent(relationId)}/ledger`,
-    { params },
-  )
-  const payload = unwrapApiResponse(response)
-  return {
-    ...payload,
-    transactions: (payload.transactions ?? []).map((item) => ({
-      ...item,
-      points: parseCreditsNumber(item.points),
-      balanceBefore: parseCreditsNumber(item.balanceBefore),
-      balanceAfter: parseCreditsNumber(item.balanceAfter),
-    })),
-    account: payload.account
-      ? normalizeCreditsAccount(payload.account as CreditsAccount & Record<string, unknown>)
-      : null,
-  }
-}
-
-export async function updateAgentCustomerProfile(
-  relationId: string,
-  payload: UpdateAgentCustomerProfilePayload,
-): Promise<UpdateAgentCustomerProfileResult> {
-  const response = await request.patch<ApiResponse<UpdateAgentCustomerProfileResult>>(
-    `/platform/agent/customers/${encodeURIComponent(relationId)}/profile`,
-    payload,
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function getAgentTransactionsLedger(params?: {
-  agentUserId?: string
-  page?: number
-  pageSize?: number
-  applicationCode?: string
-}): Promise<AgentTransactionsLedger> {
-  const response = await request.get<ApiResponse<AgentTransactionsLedger>>(
-    '/platform/agent/transactions',
-    { params },
-  )
-  const payload = unwrapApiResponse(response)
-  return {
-    ...payload,
-    transactionInsights: payload.transactionInsights
-      ? {
-          ...payload.transactionInsights,
-          topCreditConsumers: (payload.transactionInsights.topCreditConsumers ?? []).map((item) => ({
-            ...item,
-            consumedCredits: parseCreditsNumber(item.consumedCredits),
-            transactionCount: parseCreditsNumber(item.transactionCount),
-          })),
-          functionUsageDistribution: (
-            payload.transactionInsights.functionUsageDistribution ?? []
-          ).map((item) => ({
-            ...item,
-            usageCount: parseCreditsNumber(item.usageCount),
-            consumedCredits: parseCreditsNumber(item.consumedCredits),
-          })),
-        }
-      : undefined,
-    transactions: (payload.transactions ?? []).map((item) => ({
-      ...item,
-      points: parseCreditsNumber(item.points),
-      balanceBefore: parseCreditsNumber(item.balanceBefore),
-      balanceAfter: parseCreditsNumber(item.balanceAfter),
-    })),
-  }
-}
-
-function normalizeTransactionsLedgerPayload<T extends { transactions?: AgentCustomerLedgerTransaction[]; transactionInsights?: AgentTransactionsLedger['transactionInsights'] }>(
+function normalizeTransactionsLedgerPayload<T extends { transactions?: CustomerLedgerTransaction[]; transactionInsights?: LedgerInsights['transactionInsights'] }>(
   payload: T,
 ): T {
   return {
@@ -1067,8 +628,8 @@ export async function getPlatformTransactionsLedger(params?: {
 
 export async function getPlatformCustomerLedger(
   customerProfileId: string,
-): Promise<AgentCustomerLedger> {
-  const response = await request.get<ApiResponse<AgentCustomerLedger>>(
+): Promise<CustomerLedger> {
+  const response = await request.get<ApiResponse<CustomerLedger>>(
     `/platform/customers/${encodeURIComponent(customerProfileId)}/ledger`,
   )
   const payload = unwrapApiResponse(response)
@@ -1102,57 +663,9 @@ export async function getPlatformDashboard(): Promise<PlatformDashboard> {
   }
 }
 
-export async function getPlatformAgents(): Promise<PlatformAgentList> {
-  const response = await request.get<ApiResponse<PlatformAgentList>>('/platform/agents')
-  return unwrapApiResponse(response)
-}
-
 export async function getPlatformAdminPolicyOverrides(): Promise<PlatformAdminPolicyOverrideList> {
   const response = await request.get<ApiResponse<PlatformAdminPolicyOverrideList>>(
     '/platform/admin-policy-overrides',
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function updatePlatformAdminPolicyOverride(
-  adminUserId: string,
-  payload: {
-    developerAllowsCreateUsers?: boolean
-    developerAllowsCreateAgents?: boolean
-  },
-): Promise<PlatformAdminPolicyOverrideList> {
-  const response = await request.patch<ApiResponse<PlatformAdminPolicyOverrideList>>(
-    `/platform/admin-policy-overrides/${encodeURIComponent(adminUserId)}`,
-    payload,
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function getPlatformAgentPolicyOverrides(): Promise<PlatformAgentPolicyOverrideList> {
-  const response = await request.get<ApiResponse<PlatformAgentPolicyOverrideList>>(
-    '/platform/agent-policy-overrides',
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function updatePlatformAgentPolicyOverride(
-  agentUserId: string,
-  payload: { developerAllowsCreateUsers?: boolean; commissionRate?: number },
-): Promise<PlatformAgentPolicyOverrideList> {
-  const response = await request.patch<ApiResponse<PlatformAgentPolicyOverrideList>>(
-    `/platform/agent-policy-overrides/${encodeURIComponent(agentUserId)}`,
-    payload,
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function adjustPlatformAgentDeposit(
-  agentUserId: string,
-  payload: { amount: number; direction: 'increase' | 'decrease'; remark?: string },
-): Promise<AgentDepositAdjustmentResult> {
-  const response = await request.post<ApiResponse<AgentDepositAdjustmentResult>>(
-    `/platform/agent-deposits/${encodeURIComponent(agentUserId)}/adjustments`,
-    payload,
   )
   return unwrapApiResponse(response)
 }
@@ -1167,46 +680,6 @@ export async function updateApplicationFunctionDefaultPoints(
     { defaultPoints },
   )
   return unwrapApiResponse(response)
-}
-
-export async function getCommissionPolicy(): Promise<CommissionPolicy> {
-  const response = await request.get<ApiResponse<CommissionPolicy>>('/platform/commission-policy')
-  return unwrapApiResponse(response)
-}
-
-export async function applyAgentSettlement(
-  settlementId: string,
-  params?: { agentUserId?: string },
-): Promise<AgentOperationMutationResult> {
-  const response = await request.post<ApiResponse<AgentOperationMutationResult>>(
-    `/platform/agent/settlements/${encodeURIComponent(settlementId)}/apply`,
-    {},
-    { params },
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function approvePlatformSettlementPayment(
-  settlementId: string,
-): Promise<AgentOperationMutationResult> {
-  const response = await request.post<ApiResponse<AgentOperationMutationResult>>(
-    `/platform/settlement-applications/${encodeURIComponent(settlementId)}/approve-payment`,
-    {},
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function getPlatformSettlementApplications(): Promise<PlatformSettlementApplicationList> {
-  const response = await request.get<ApiResponse<PlatformSettlementApplicationList>>(
-    '/platform/settlement-applications',
-  )
-  const payload = unwrapApiResponse(response)
-  return {
-    items: (payload.items ?? []).map((item) => ({
-      ...item,
-      totalCommissionPoints: parseCreditsNumber(item.totalCommissionPoints),
-    })),
-  }
 }
 
 export async function createPlatformUser(
@@ -1236,28 +709,6 @@ export async function getPlatformSubscriptionPlans(params: {
   const response = await request.get<ApiResponse<{ applicationCode: string; items: PlatformSubscriptionPlan[] }>>(
     '/platform/subscription-plans',
     { params },
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function promotePlatformUserToAgent(
-  userId: string,
-  payload: { applicationCode?: string } = {},
-): Promise<PlatformUserPromotionResult> {
-  const response = await request.post<ApiResponse<PlatformUserPromotionResult>>(
-    `/platform/users/${encodeURIComponent(userId)}/promote-agent`,
-    payload,
-  )
-  return unwrapApiResponse(response)
-}
-
-export async function disablePlatformAgent(
-  userId: string,
-  payload: { reason?: string } = {},
-): Promise<PlatformAgentDisableResult> {
-  const response = await request.post<ApiResponse<PlatformAgentDisableResult>>(
-    `/platform/users/${encodeURIComponent(userId)}/disable-agent`,
-    payload,
   )
   return unwrapApiResponse(response)
 }

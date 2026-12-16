@@ -1,4 +1,5 @@
 import { expect,it } from 'vitest';
+import { featureCoverage } from '../src/pricing/feature-policy.js';
 import { validateOfferTerms,type OfferTerms } from '../src/pricing/offer-terms.js';
 import { parsePlatformOperators } from '../src/back-office/operators.js';
 import { operatorFingerprint } from '../src/back-office/operator-source.js';
@@ -39,4 +40,18 @@ it('uses the existing HttpOnly console session for real calculator access while 
     const redirect=await app.inject({url:'/v1/pricing'});expect(redirect.statusCode).toBe(302);expect(redirect.headers.location).toBe('/back-office/pricing');
     expect((await app.inject({url:'/v1/pricing/console.js'})).statusCode).toBe(404);
   }finally{await app.close();}
+});
+
+it('keeps historical coverage scoped without adding the subscription-only ZIP', () => {
+  for (const legacy of [terms, { ...terms, model: 'monthly', licensedVersion: null } as const]) {
+    const paid = { basis: 'paid', entitled: true, grant: { terms: legacy } };
+    const simulation = featureCoverage({ ...paid, application: 'simulation' });
+    expect(simulation.basis).toBe('paid');
+    expect(simulation.features).toContain('project-export');
+    expect(simulation.features).not.toContain('scenario-comparison-zip');
+    for (const application of ['atlas-ai', 'atlas-simulation']) {
+      expect(featureCoverage({ ...paid, application }).features).toContain('research-download');
+      expect(featureCoverage({ ...paid, application, grant: null }).features).not.toContain('research-download');
+    }
+  }
 });
