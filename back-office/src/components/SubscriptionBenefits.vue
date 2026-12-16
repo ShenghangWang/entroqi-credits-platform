@@ -60,8 +60,10 @@ onMounted(reload)
       <h4>赠送订阅</h4>
       <p>按已有订阅到期日顺延。到期需手动续订，每月赠送 {{selected.demo}} 用量额度。此操作不产生收款或佣金。</p>
       <form @submit.prevent="review('向 '+code+' 赠送 '+months+' 个月，每月 '+selected.demo+' 额度',{kind:'gift',code,months})">
-        <label>用户推荐码<input v-model.trim="code" maxlength="16" pattern="[0-9A-F]{16}" required autocomplete="off"/></label>
+        <label>用户本人的邀请码<input v-model.trim="code" maxlength="16" pattern="[0-9A-F]{16}" required autocomplete="off"/></label>
+        <small>请使用收赠人「个人中心」里的「我的邀请码」，不要填写其收到的邀请码。无需关联任何后台账号。</small>
         <label>赠送月数<input v-model.number="months" type="number" min="1" max="24" required/></label>
+        <button type="button" @click="months=1">体验月 · 1 个月</button>
         <button>核对赠送</button>
       </form>
       <template v-if="data?.owner&&limits">

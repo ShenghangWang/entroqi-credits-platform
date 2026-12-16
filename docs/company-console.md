@@ -16,7 +16,13 @@ Configure distinct strong product tokens for `simulation`, `atlas-simulation`, `
 
 Select **定价与收费方案 → 管理产品 → 价格修订与发布记录 → 发布此方案** for the intended revision. Reviewing an unchanged loaded draft must keep its revision, cost evidence and expiry. The confirmation identifies the product, revision, period, amount, trial and availability. Canceling review leaves the original offer untouched. A changed editor creates a separate draft before confirmation. A newer unpublished draft does not supersede the published revision.
 
+For a demonstration use **定价与收费方案 → 赠送订阅与用量管理** when enabled. Choose **产品**, enter **操作依据** and the recipient's **用户本人的邀请码**. In their profile it is **我的邀请码**, never the code they received. Choose **体验月 · 1 个月** or set 1–24 months, then **核对赠送**. Check the product, code, term and reason before **确认操作**. Verify **赠送记录与设置变更**. Check the existing record before repeating an uncertain request. This creates no payment and renews only by a separate action.
+
 ### Company owner sign-in
+
+Use independent named staff credentials and Authenticator by default. Keep the two optional company sign-in settings absent for that mode. A product account never confers staff permissions. Check that no active or invited operator has a company binding before switching modes. Preserve authority records and use the standalone 15-minute owner invitation. Use the customer's own invitation code for an audited, product-specific complimentary month.
+
+The following applies only to installations explicitly using the optional company identity provider.
 
 When enabled on the dedicated staff host, each owner uses the same company account as the products. Keep a stable staff ID, an explicit company subject binding and an independent authenticator. Never link by a matching address alone. Verify the original operator's credential, personal company password and current factor before the first binding. Only the configured original owner can invite or replace an unclaimed reviewer. Other owners inherit all ordinary owner and pricing scopes. Attest each privileged change with fresh credentials.
 
@@ -60,7 +66,7 @@ In **定价与收费方案 → 推荐奖励与直接推荐佣金 → 推荐码�
 | Switch | Who can confirm | What changes |
 | --- | --- | --- |
 | 本人佣金资格 | Company owner with full pricing authority | This customer’s commission on future quotes from their direct referrals. Existing orders, earned amounts and referral months remain unchanged. |
-| 新受邀人佣金资格 | The owner or a full-scope administrator | Only the initial eligibility of future direct signups using this code. A new member’s own code follows the company default independently. |
+| 新受邀人佣金资格 | The owner or a full-scope administrator | Initial eligibility on future first use, at signup or later in the profile. A new member’s own code follows the company default independently. |
 | 新受邀人佣金总开关 | Company owner with full pricing authority | Resets the future-invitee setting for all codes and invalidates outdated code previews. Current customers keep their personal eligibility. |
 
 Company-wide administrators use **赠送订阅与用量管理** on the dashboard for the code setting. Changing a rate does not grant eligibility. Owners can adjust rates, review an unlink and change **佣金安全期** for new quotes. Check the [release conditions](integration-contract.md#optional-direct-member-commission) before any activation. An external transfer must be authorized separately and recorded once after verification.

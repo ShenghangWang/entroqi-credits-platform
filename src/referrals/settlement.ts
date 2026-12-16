@@ -20,7 +20,7 @@ export async function applyReferrals(c:DatabaseClient, subject:string, id:string
   const rewards=(await c.query<Reward>(`select subject,discount_bps from referral_members
     where source_code=$1 and discount_bps>0 and consumed=0 and (reservation is null or
       (reserved_until<=$2 and not exists (select 1 from alipay_subscription_orders o where o.quote_id=reservation and o.status<>'closed')))
-    order by joined_ms,subject limit $3 for update`,[member.code,at,String(months)])).rows;
+    order by coalesce(claimed_ms,joined_ms),subject limit $3 for update`,[member.code,at,String(months)])).rows;
   const occupied=(await c.query<{slot_start:number;slot_end:number}>(`select slot_start,slot_end from referral_members
     where source_code=$1 and reservation is not null and slot_end>$2 and (consumed=1 or reserved_until>$3 or
     exists (select 1 from alipay_subscription_orders o where o.quote_id=reservation and o.status<>'closed')) for update`,

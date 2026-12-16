@@ -296,7 +296,7 @@ function signUp(source:string|null=null, subject:string=randomUUID()){
 function setting(scope:string,bps:number,expectedRevision=0){
   return {scope,bps,expectedRevision,reason:'Approved fixture, reviewed direct sale only',reviewed:true,idempotencyKey:randomUUID()};
 }
-it('binds an optional code at creation only, rejects existing, self and closed identities, and isolates the identity key',async()=>{
+it('preserves the original registration event, rejects existing, self and closed identities, and isolates the identity key',async()=>{
   const service:ServiceCredential={...credentials[0]!,application:'company-identity',permissions:['referrals'],token:'r'.repeat(43)};
   const api=await buildPrivateApp(db,[...credentials,service]);
   const ref=signUp(),event=signUp(ref.code);
@@ -312,13 +312,85 @@ it('binds an optional code at creation only, rejects existing, self and closed i
     expect((await send(event)).statusCode).toBe(200);
     expect((await send({...event,source:null})).statusCode).toBe(409);
     expect((await send(ref)).json<{available:number}>().available).toBe(1);
+    const late=signUp();
+    const claim={...late,includeInvitation:true,claimCode:ref.code};
+    expect((await send({...claim,requestId:randomUUID()})).statusCode).toBe(400);
+    expect((await send({...claim,source:event.code})).statusCode).toBe(400);
+    expect((await send({...late,includeInvitation:true})).json<{invitation?:{code:string|null;active:boolean}}>().invitation).toEqual({code:null,active:false});
+    expect((await send(claim)).json<{invitation?:{code:string|null;active:boolean}}>().invitation).toEqual({code:ref.code,active:true});
+    expect((await send({...late,includeInvitation:true})).json<{invitation?:{code:string|null;active:boolean}}>().invitation).toEqual({code:ref.code,active:true});
+    expect((await send(late)).json<{invitation?:{code:string|null;active:boolean}}>().invitation).toBeUndefined();
+    expect((await send({...late,source:ref.code})).statusCode).toBe(409);
+    expect((await send({...claim,claimCode:event.code})).statusCode).toBe(409);
     const old=await customer();
     expect((await send(signUp(ref.code,old().subject))).statusCode).toBe(409);
     await closeCustomer(db,COMPANY_ISSUER,ref.subject,true);
     expect((await send(signUp(ref.code))).statusCode).toBe(409);
     expect((await send(ref)).statusCode).toBe(409);
+    expect((await send(claim)).statusCode).toBe(409);
+    expect((await send({...late,includeInvitation:true})).json<{invitation?:{code:string|null;active:boolean}}>().invitation).toEqual({code:ref.code,active:false});
   }finally{await api.close()}
 });
+it('assigns one invitation at most under races, retries, cycles and owner unlink',async()=>{
+  const p=program(), [a,b,c,d,e]=[signUp(),signUp(),signUp(),signUp(),signUp()] as const;
+  for (const event of [a,b,c,d,e]) await p.register(event);
+  await expect(p.claim(c.subject,c.code)).rejects.toThrow();
+  await expect(p.claim(c.subject,'0'.repeat(16))).rejects.toThrow();
+  await expect(p.claim(c.subject,'bad')).rejects.toThrow();
+  const race=await Promise.allSettled([p.claim(c.subject,a.code),p.claim(c.subject,b.code)]);
+  expect(race.filter(x=>x.status==='fulfilled')).toHaveLength(1);
+  const winner=race[0].status==='fulfilled'?a:b;
+  await p.claim(c.subject,winner.code);
+  expect((await p.profile(winner.subject)).available).toBe(1);
+  await p.register(c);
+  await expect(p.claim(winner.subject,c.code)).rejects.toThrow();
+  const cross=await Promise.allSettled([p.claim(d.subject,e.code),p.claim(e.subject,d.code)]);
+  expect(cross.filter(x=>x.status==='fulfilled')).toHaveLength(1);
+  const {decisions}=switches();
+  const review=await decisions.preview(owner.id,{kind:'unlink',code:c.code,reason:reviewReason});
+  await decisions.confirm(owner.id,review.id);
+  expect((await p.profile(c.subject,true)).invitation).toEqual({code:winner.code,active:false});
+  await expect(p.claim(c.subject,winner.code)).rejects.toThrow();
+  await expect(p.claim(c.subject,d.code)).rejects.toThrow();
+  await closeCustomer(db,COMPANY_ISSUER,c.subject,true);
+  await expect(p.claim(c.subject,d.code)).rejects.toThrow();
+});
+it('queues code-free accounts by claim time, never by their earlier registration date',async()=>{
+  const p=program(), who=await customer(), sponsor=signUp(null,who().subject), late=signUp();
+  await p.register(late);
+  await p.register(sponsor);
+  now+=10;
+  await p.register(signUp(sponsor.code));
+  now+=10;
+  await p.update(owner.id,setting('discount',1100));
+  await p.claim(late.subject,sponsor.code);
+  expect(await p.profile(sponsor.subject)).toMatchObject({nextBps:3000,available:2});
+  const monthly=await publish(0,1,'49.00');
+  const q=await service().quote(who(),'v1',monthly.id,randomUUID());
+  expect(q.referral).toMatchObject({bps:3000});
+  expect(await p.profile(sponsor.subject)).toMatchObject({nextBps:1100,available:1});
+});
+it('uses the late confirmation time, preserves personal decisions and never reattributes an earlier order',()=>reviewedFixture(async()=>{
+  const p=program(), a=signUp(), b=signUp(), c=signUp(), {master,decisions}=switches();
+  for (const event of [a,b,c]) await p.register(event);
+  const personal=await decisions.preview(owner.id,{kind:'personal',enabled:true,code:a.code,version:0,reason:reviewReason});
+  await decisions.confirm(owner.id,personal.id);
+  const who=await customer(b.subject),m=await publish(0,1,'49.00');
+  const quote=async()=>payment(await service().quote(who(),'v1',m.id,randomUUID()));
+  const prior=await quote();
+  now+=5;await master(true);await p.update(owner.id,setting('discount',1400));now+=10;
+  await p.claim(b.subject,a.code);
+  await writer().apply(prior);
+  expect(await p.profile(a.subject)).toMatchObject({nextBps:1400,paidInvitees:0,commissionMinor:'0'});
+  await writer().apply(await quote());
+  expect(await p.profile(a.subject)).toMatchObject({paidInvitees:1,commissionMinor:'980'});
+  expect((await p.profile(b.subject)).commissionBps).toBe(2000);
+  const off=await decisions.preview(owner.id,{kind:'personal',enabled:false,code:a.code,version:1,reason:reviewReason});
+  await decisions.confirm(owner.id,off.id);
+  await p.claim(a.subject,c.code);
+  await expect(p.claim(c.subject,b.code)).rejects.toThrow();
+  expect((await p.profile(a.subject)).commissionBps).toBe(0);
+}));
 it('preserves earned percentages through rate changes, competing quotes, expiry, renewal and refund',async()=>{
   const p=program(), who=await customer(), ref=signUp(null,who().subject);
   await p.register(ref);await p.register(signUp(ref.code));

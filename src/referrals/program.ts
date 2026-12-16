@@ -97,10 +97,10 @@ export class ReferralProgram {
   }
   private async recordRegistration({subject,code,source,joinedAt}:Registration){
     return this.db.withTransaction(async c=>{
-      const existing=(await c.query<{code:string;source_code:string|null;closed:number;joined_ms:string}>(`select code,source_code,closed,joined_ms
+      const existing=(await c.query<{code:string;source_code:string|null;closed:number;joined_ms:string;claimed_ms:string|null}>(`select code,source_code,closed,joined_ms,claimed_ms
         from referral_members where subject=$1`,[subject])).rows[0];
       if(existing){
-        if(existing.closed||existing.code!==code||existing.source_code!==source||Number(existing.joined_ms)!==joinedAt)
+        if(existing.closed||existing.code!==code||(existing.claimed_ms===null?existing.source_code:null)!==source||Number(existing.joined_ms)!==joinedAt)
           throw new ConflictError('Referral attribution is immutable');
         return;
       }
@@ -119,13 +119,51 @@ export class ReferralProgram {
     });
   }
 
-  async profile(subject:string){
-    const owner=(await this.db.query<{code:string}>('select code from referral_members where subject=$1 and closed=0',[subject])).rows[0];
+  // Only trusted identity can submit a customer's first missing code. Lock the
+  // path to reject cycles, including concurrent A -> B and B -> A. Never pay
+  // or expose anyone on that path. The quote writer locks the same buyer.
+  async claim(subject:string, code:string) {
+    if (typeof code!=='string'||!/^[0-9A-F]{16}$/.test(code)) throw new BadRequestError('Invalid invitation');
+    return policyWrite(this.db, async c => {
+      type Link = { code:string; source_code:string|null; closed:number; detached_ms:string|null };
+      const customer=(await c.query<Link>(`select code,source_code,closed,detached_ms
+        from referral_members where subject=$1 for update`,[subject])).rows[0];
+      if (!customer || customer.closed || customer.detached_ms!==null || customer.code===code ||
+          (customer.source_code!==null && customer.source_code!==code)) {
+        throw new ConflictError('Invitation unavailable');
+      }
+      const visited = new Set([customer.code]);
+      let next: string|null = code;
+      while (next!==null) {
+        if (visited.has(next)) throw new ConflictError('Invitation unavailable');
+        visited.add(next);
+        const inviter: Link|undefined = (await c.query<Link>(`select code,source_code,closed,detached_ms
+          from referral_members where code=$1 for share`,[next])).rows[0];
+        if (!inviter || (next===code && inviter.closed)) throw new ConflictError('Invitation unavailable');
+        if (customer.source_code===code) return;
+        next = inviter.source_code;
+      }
+      // Capture only future benefits. A personal owner decision takes precedence.
+      const at=this.now();
+      const earned=await atRegistration(c,code,at);
+      const discount=await rate(c,'discount',at);
+      await c.query(`update referral_members set source_code=$1, claimed_ms=$2, discount_bps=$3,
+        member_epoch=$4, member_version=$5, member_clearance=$6
+        where subject=$7 and source_code is null and detached_ms is null and closed=0`,
+        [code,at,discount.bps,earned.epoch,earned.version,earned.approval,subject]);
+    });
+  }
+
+  async profile(subject:string, includeInvitation=false){
+    const owner=(await this.db.query<{code:string;source_code:string|null;active:number}>(`select m.code,m.source_code,
+      (m.detached_ms is null and inviter.closed=0) active from referral_members m
+      left join referral_members inviter on inviter.code=m.source_code
+      where m.subject=$1 and m.closed=0`,[subject])).rows[0];
     if(!owner)throw new ForbiddenError('Account unavailable');
     const rewards=(await this.db.query<{bps:number}>(`select discount_bps bps from referral_members
       where source_code=$1 and discount_bps>0 and consumed=0 and (reservation is null or
       (reserved_until<=$2 and not exists (select 1 from alipay_subscription_orders o where o.quote_id=reservation and o.status<>'closed')))
-      order by joined_ms,subject`,[owner.code,this.now()])).rows;
+      order by coalesce(claimed_ms,joined_ms),subject`,[owner.code,this.now()])).rows;
     const commissionBps=(await eligibility(this.db,subject)).enabled?(await earnedRate(this.db,owner.code)).bps:0;
     const recipient=(await this.db.query<{id:string}>(`select cast(e.user_id as char) id from customer_external_identities e
       join users u on u.id=e.user_id where e.subject=$1 and e.issuer=$2 and u.status='active'`,[subject,COMPANY_ISSUER])).rows[0]?.id;
@@ -133,7 +171,8 @@ export class ReferralProgram {
     const usage=await Promise.all(companyApplications.map(a=>usageBalance(this.db,subject,a.application,this.now())));
     const paid=(await this.db.query<{n:string}>(`select count(distinct buyer) n from referral_quotes
       where referrer_code=$1 and sale_state='paid'`,[owner.code])).rows[0]!;
-    return {paidInvitees:Number(paid.n),safetyDays:(await safetyPeriod(this.db)).days,usage,code:owner.code,available:rewards.length,nextBps:rewards[0]?.bps??0,discountBps:(await rate(this.db,'discount')).bps,
+    const invitation={code:owner.source_code,active:!!owner.active};
+    return {...(includeInvitation?{invitation}:{}),paidInvitees:Number(paid.n),safetyDays:(await safetyPeriod(this.db)).days,usage,code:owner.code,available:rewards.length,nextBps:rewards[0]?.bps??0,discountBps:(await rate(this.db,'discount')).bps,
       commissionBps,...balance};
   }
 }

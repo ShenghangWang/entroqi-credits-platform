@@ -48,7 +48,7 @@ function toggle(e:Event){if((e.target as HTMLDetailsElement).open){status.value=
 <template>
 <details class="referral-controls" @toggle="toggle">
   <summary>推荐码与佣金资格</summary>
-  <p>本人佣金资格只决定该用户能否从直接推荐中赚取佣金。新受邀人佣金资格只决定今后用该码注册者的初始资格。两项设置彼此独立，均不改变已注册受邀人的资格。</p>
+  <p>本人佣金资格只决定该用户能否从直接推荐中赚取佣金。新受邀人佣金资格只影响今后首次使用此码的用户，包括注册时填写和个人中心补填。两项设置彼此独立，已接受邀请者的资格不变。</p>
   <p>例如，甲关闭新受邀人资格后邀请乙，乙仍可获得优惠月。乙邀请丙时，只看乙推荐码的设置。丙的消费只可能给乙带来佣金。</p>
   <p v-if="error" role="alert">{{error}}</p><p v-if="status" role="status">{{status}}</p>
   <fieldset :disabled="busy||!!pending">
@@ -70,7 +70,7 @@ function toggle(e:Event){if((e.target as HTMLDetailsElement).open){status.value=
           <button type="button" :disabled="registry.master.configured&&!registry.master.reviewed" @click="preview('members',undefined,true)">重置全部新受邀人设置</button>
         </template>
       </div>
-      <p>总设置决定默认值。无推荐码注册不自动取得佣金资格。逐码调整仅影响变更后使用此码首次注册的用户。关闭时仍可获得推荐优惠月。</p>
+      <p>总设置决定默认值。无推荐码注册不自动取得佣金资格。逐码调整仅影响变更后首次确认此码的用户。关闭时仍可获得推荐优惠月。</p>
       <ul>
         <li v-for="r in registry.rows" :key="r.code">
           <code>{{r.code}}</code>
@@ -92,9 +92,9 @@ function toggle(e:Event){if((e.target as HTMLDetailsElement).open){status.value=
   <div v-if="pending" class="decision" role="region" aria-label="二次确认" aria-live="polite">
     <strong v-if="pending.kind==='members'">将把全部推荐码的新受邀人资格重置为{{pending.enabled?'开启':'关闭'}}，个人资格保持不变。</strong>
     <strong v-else-if="pending.kind==='personal'">将{{pending.enabled?'开启':'关闭'}}推荐码 {{pending.code}} 对应用户的本人佣金资格。</strong>
-    <strong v-else-if="pending.kind==='code'">推荐码 {{pending.code}} 今后新注册的直接受邀人将{{pending.enabled?'可以赚取直接推广佣金':'仅享推荐优惠月'}}。</strong>
+    <strong v-else-if="pending.kind==='code'">推荐码 {{pending.code}} 今后首次确认此码的直接受邀人将{{pending.enabled?'可以赚取直接推广佣金':'仅享推荐优惠月'}}。</strong>
     <strong v-else>永久解除推荐人 {{pending.source}} 与被推荐人 {{pending.code}} 的关系。不能重新绑定。</strong>
-    <p>变更依据为“{{pending.reason}}”。{{pending.kind==='personal'?'仅影响本人在后续新报价中的佣金。已接受的报价、已赚佣金、本人推荐码的设置和受邀人资格保持不变。':pending.kind==='unlink'?'此关系不再产生新佣金。已赚取的佣金、优惠月及受邀人自己的资格保留。':'仅影响后续使用推荐码的新注册。已注册用户、已接受订单和已赚取的奖励不受影响。'}}请在五分钟内确认。</p>
+    <p>变更依据为“{{pending.reason}}”。{{pending.kind==='personal'?'仅影响本人在后续新报价中的佣金。已接受的报价、已赚佣金、本人推荐码的设置和受邀人资格保持不变。':pending.kind==='unlink'?'此关系不再产生新佣金。已赚取的佣金、优惠月及受邀人自己的资格保留。':'仅影响之后首次使用推荐码的用户。已确认的邀请、已接受订单和已赚取的奖励不受影响。'}}请在五分钟内确认。</p>
     <button type="button" :disabled="busy" @click="pending=undefined">取消</button>
     <button type="button" :disabled="busy" @click="confirm">{{pending.kind==='unlink'?'确认解除关系':pending.kind==='members'?'确认全部重置':pending.kind==='personal'?'确认本人资格':'确认此码设置'}}</button>
   </div>

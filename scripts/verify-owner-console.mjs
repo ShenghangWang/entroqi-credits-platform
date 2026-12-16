@@ -150,7 +150,11 @@ try{
  const gifts=page.locator('details.benefits');
  await gifts.getByText(/用量和存储规则只影响新报价和新赠送/).waitFor();
  await gifts.getByLabel('操作依据').fill('Synthetic demonstration grant');
- await gifts.getByLabel('用户推荐码').fill(member.code);
+ await gifts.getByLabel('用户本人的邀请码').fill(member.code);
+ await gifts.getByLabel('赠送月数').fill('2');
+ await gifts.getByRole('button',{name:'体验月 · 1 个月'}).click();
+ assert.equal(await gifts.getByLabel('赠送月数').inputValue(),'1');
+ assert.ok(!(await program.profile(member.subject)).usage.some(u=>u.active));
  await gifts.getByLabel('赠送月数').fill('2');
  await gifts.getByRole('button',{name:'核对赠送'}).click();
  await gifts.getByRole('button',{name:'确认操作'}).click();

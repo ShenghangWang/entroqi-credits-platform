@@ -749,6 +749,12 @@ DOWN_TABLES.unshift('benefit_usage','benefit_terms','benefit_controls','commissi
 
 const MIGRATION_NAMES = MIGRATIONS.map((migration) => migration.name);
 
+// NULL preserves legacy registration attribution. A claim never rewrites the
+// origin of a registration event, even if the outbox retries it after a claim.
+MIGRATIONS.push({ name: '000021_profile_invitations', statements: [
+  'ALTER TABLE referral_members ADD COLUMN claimed_ms BIGINT UNSIGNED NULL'
+] });
+
 function mysqlConfig() {
   return {
     host: process.env.MYSQL_HOST ?? "127.0.0.1",
