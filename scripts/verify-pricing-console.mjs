@@ -27,7 +27,8 @@ try{
   const program=new ReferralProgram(db),code='90ABCDEF01234567',second='90ABCDEF01234568';
   await program.register({subject:'referrer',source:null,code,joinedAt:Date.now()});
   const panel=page.locator('section.referrals'),controls=panel.locator('.referral-controls');
-  await panel.getByText(/已获得的优惠月保留原比例/).waitFor();
+  await panel.getByText(/个人中心补填一次/).waitFor();
+  await panel.getByText(/首次确认成功时的比例计算。已获得的优惠月保留原比例/).waitFor();
   await controls.locator('summary').click();
   const reason=controls.getByLabel('变更依据');
   // A different customer's switch can already be on while the reviewed row reloads.
@@ -99,6 +100,32 @@ try{
   await panel.getByRole('button',{name:'确认调整'}).click();
   await panel.getByText(/已更新至 17.50%/).waitFor();
   assert.equal((await program.profile('invited')).commissionBps,1750);
+  // Both registrations precede the edits. The first successful invitation
+  // claim picks the rate, even when an earlier unclaimed account is older.
+  const pending='late-participant',paused='paused-participant';
+  await program.register({subject:pending,code:'90ABCDEF01234569',source:null,joinedAt:Date.now()});
+  await program.register({subject:paused,code:'90ABCDEF0123456A',source:null,joinedAt:Date.now()});
+  await panel.getByLabel('调整对象').selectOption('discount');
+  const setDiscount=async percent=>{
+    await panel.getByLabel('推荐减免比例（%）').fill(percent);
+    await panel.getByLabel('调整原因').fill('Synthetic prospective discount');
+    const save=panel.getByRole('button',{name:'确认调整'});
+    assert.equal(await save.isEnabled(),false);
+    await panel.getByRole('checkbox',{name:/今后首次接受的邀请生效/}).check();
+    await save.click();
+    await panel.getByText('用户推荐奖励已更新至 '+Number(percent).toFixed(2)+'%。',{exact:false}).waitFor();
+  };
+  await setDiscount('15.25');
+  await program.claim(pending,second);
+  assert.equal((await program.profile('invited')).nextBps,1525);
+  await setDiscount('0');
+  await program.claim(paused,second);
+  await program.claim(pending,second);
+  assert.deepEqual((await program.profile(paused,true)).invitation,{code:second,active:true});
+  const preserved=await program.profile('invited');
+  assert.deepEqual([preserved.available,preserved.nextBps,preserved.discountBps],[1,1525,0]);
+  assert.equal((await program.profile('referrer')).nextBps,3000);
+  checks.push('The console applies the current rate at first profile confirmation. Zero keeps invitations available without a new reward. Previously earned months are unchanged.');
   delete process.env.CREDITS_MEMBER_COMMISSION_REVIEW;
   checks.push('Personal eligibility on and off, independent code and master settings, existing invitee preserved, unlink and individual rate.');
  }

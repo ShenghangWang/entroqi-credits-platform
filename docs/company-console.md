@@ -61,6 +61,8 @@ On the dedicated staff service these optional panels require the [upgraded datab
 
 Customers register through the company account service. The previous agent role has no login, menu or provisioning authority. An ordinary customer can earn rewards without staff permissions. The customer profile uses the authenticated product session and never opens the staff console.
 
+Under **定价与收费方案 → 推荐奖励与直接推荐佣金 → 调整对象 → 用户推荐奖励**, a code supplied at signup uses the registration rate. A customer who skipped it can confirm one code later in the profile. That claim uses the rate at its first successful confirmation. Set **推荐减免比例（%）** to zero and confirm before taking any invitations if the rollout only covers profiles and gifts. Verify the saved revision. Existing discount months keep their value. Keep the independent commission controls off until separately cleared.
+
 In **定价与收费方案 → 推荐奖励与直接推荐佣金 → 推荐码与佣金资格**, locate the customer by their 16-character referral code. Record **变更依据**, check the person, direction and effect of the change, then confirm within five minutes. Each change is audited.
 
 | Switch | Who can confirm | What changes |
@@ -71,7 +73,7 @@ In **定价与收费方案 → 推荐奖励与直接推荐佣金 → 推荐码�
 
 Company-wide administrators use **赠送订阅与用量管理** on the dashboard for the code setting. Changing a rate does not grant eligibility. Owners can adjust rates, review an unlink and change **佣金安全期** for new quotes. Check the [release conditions](integration-contract.md#optional-direct-member-commission) before any activation. An external transfer must be authorized separately and recorded once after verification.
 
-Use **赠送订阅与用量管理** to grant full calendar months to a customer for one product. An owner can grant and withdraw that permission for a named administrator on the selected product. Check the product, code, dates, budget and reason before confirmation.
+On **系统总览 → 赠送订阅与用量管理**, select a product and enter **操作依据** and the recipient’s own **我的邀请码**. Choose **体验月 · 1 个月** or a month count, then **核对赠送 → 确认操作**. Verify one matching grant and its audit entry. A received invitation code identifies a different person. An owner can grant and withdraw that permission for a named administrator on the selected product. Check the product, code, dates, budget and reason before confirmation.
 
 Original unconnected staff provisioning and adjustment operations remain disabled. Customer passwords are owned exclusively by company identity.
 

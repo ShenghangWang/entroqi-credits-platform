@@ -94,7 +94,7 @@ onMounted(reload)
 <template>
 <section class="referrals" aria-labelledby="ref-title">
   <header><h3 id="ref-title">推荐奖励与直接推荐佣金</h3><button type="button" :disabled="busy" @click="reload">刷新规则</button></header>
-  <p>每位新用户只能在首次注册时填写一次推荐码。推荐人每成功推荐一人，获得一个月的优惠。每个服务月最多用一份，季付和年付按月分摊，组合订阅先计算组合优惠。已确认的订单价格不变。</p>
+  <p>用户可以在注册时填写邀请码，也可以在个人中心补填一次。保存后不能更换。每人首次接受邀请时，若减免比例大于 0，邀请人可获得一个优惠月。每个服务月最多使用一份，季付和年付按月分摊，组合订阅先计算组合优惠。已确认的订单价格不变。</p>
   <ReferralControls :owner="true" @personal="reload"/>
   <details v-if="data"><summary>佣金安全期 · 当前 {{data.safety.days}} 天</summary>
     <p>从付款次日零时按北京时间计算。安全期结束后仍须核实交易不可退款、无争议。变更只影响新报价。</p>
@@ -116,11 +116,11 @@ onMounted(reload)
       <p v-else class="example">以 ¥49.00 为例，<template v-if="commission">每笔实付预计计提 {{money(example)}} 佣金。</template>
         <template v-else>减免 {{money(example)}}，应付 {{money(4900n-example)}}。</template></p>
       <p v-if="commission">确认后，直接受邀人新购或手动续订时的新报价采用新比例。已确认的报价和已计提的佣金保持原比例。仅按核实后的实付金额计提，退款按原金额冲回。</p>
-      <p v-else>确认后，按受邀人的注册时间确定减免比例。已获得的优惠月保留原比例，即使尚未使用。</p>
+      <p v-else>注册时填写邀请码，按注册时的比例计算。之后补填，按首次确认成功时的比例计算。已获得的优惠月保留原比例，即使尚未使用。</p>
       <p v-if="commission">此处不转账。禁止向影响采购的人员支付佣金，也不得利用师生关系推广获利。</p>
       <p v-if="commission&&scope!=='member-rate'">仅调整该用户自己的直接推荐佣金，不改变新用户的资格。</p>
       <label>调整原因<input v-model="reason" minlength="5" maxlength="400" placeholder="记录调整依据，请勿填写个人联系方式" required/></label>
-      <label class="confirm"><input v-model="confirmed" type="checkbox" required/>{{commission?'已核对推广资格、披露和利益冲突，并确认新费率。':'已核对成本和优惠比例，确认对新注册生效。'}}</label>
+      <label class="confirm"><input v-model="confirmed" type="checkbox" required/>{{commission?'已核对推广资格、披露和利益冲突，并确认新费率。':'已核对成本和优惠比例，确认对今后首次接受的邀请生效。'}}</label>
       <button class="primary" :disabled="!confirmed||bps===null||(scope==='member-rate'&&bps===0)||reason.trim().length<5||bps===selected.bps">确认调整</button>
     </fieldset>
   </form>
