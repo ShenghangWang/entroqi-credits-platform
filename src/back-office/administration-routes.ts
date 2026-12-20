@@ -1,7 +1,7 @@
 import type { FastifyInstance,FastifyRequest,FastifyReply } from 'fastify';
 import type { Database } from '../db/pool.js';
 import { DomainError } from '../domain/errors.js';
-import type { PlatformOperator } from './operators.js';
+import { canDraftMembership, type PlatformOperator } from './operators.js';
 import { type OperatorSource,StaffLoginThrottle } from './operator-source.js';
 import { createOwner,type CreateOwnerInput } from './staff-administration.js';
 import { flushStaffAudit,listAudit } from './audit-trail.js';
@@ -47,6 +47,6 @@ export function registerAdministrationRoutes(app:FastifyInstance,db:Database,sou
   try{await flushStaffAudit(source.file,db);}catch{app.log.warn('Staff audit export pending; authoritative outbox retained');}
   return result;
  }));
- app.get<{Querystring:{page?:number;pageSize?:number;actorId?:string}}>(base+'/audit',{preHandler:guard,schema:{querystring:{type:'object',additionalProperties:false,properties:{page:{type:'integer',minimum:1,maximum:1000000},pageSize:{type:'integer',minimum:1,maximum:100},actorId:{type:'string',pattern:'^[A-Za-z0-9_-]{1,64}$'}}}}},(req,reply)=>run(reply,async()=>{await flushStaffAudit(source.file,db);return listAudit(db,access.caller(req)!.applications,req.query.page??1,req.query.pageSize??20,req.query.actorId);}));
+ app.get<{Querystring:{page?:number;pageSize?:number;actorId?:string}}>(base+'/audit',{preHandler:guard,schema:{querystring:{type:'object',additionalProperties:false,properties:{page:{type:'integer',minimum:1,maximum:1000000},pageSize:{type:'integer',minimum:1,maximum:100},actorId:{type:'string',pattern:'^[A-Za-z0-9_-]{1,64}$'}}}}},(req,reply)=>run(reply,async()=>{await flushStaffAudit(source.file,db);return listAudit(db,access.caller(req)!.applications,req.query.page??1,req.query.pageSize??20,req.query.actorId,canDraftMembership(access.caller(req)!));}));
  let running:Promise<void>|undefined;const timer=source.file?setInterval(()=>{if(!running)running=flushStaffAudit(source.file,db).catch(()=>{app.log.warn('Staff audit outbox needs operator attention');}).finally(()=>{running=undefined;});},5000):undefined;timer?.unref();app.addHook('onClose',async()=>{if(timer)clearInterval(timer);await running;});
 }

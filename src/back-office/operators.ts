@@ -2,6 +2,11 @@ import { validOwnerLogin, type OwnerLogin } from './company-owner.js';
 import { companyApplications } from '../company/registry.js';
 
 export interface PlatformOperator { id: string; displayName?: string; ownerLogin?: OwnerLogin; token: string; applications: string[]; role?: 'developer' | 'admin'; subject?: string; pricingPermissions?: ('read'|'write'|'publish')[]; readOnlyReviewer?: true }
+export const canDraftMembership = (op: PlatformOperator) =>
+    (op.role ?? 'developer') === 'developer' && !op.readOnlyReviewer &&
+    op.pricingPermissions?.includes('read') === true && op.pricingPermissions.includes('write') &&
+    companyApplications.every(app => op.applications.includes(app.application));
+
 export function parsePlatformOperators(raw: string): PlatformOperator[] {
   let input: unknown;
   try { input = JSON.parse(raw); } catch { throw new Error('Invalid platform operators JSON'); }

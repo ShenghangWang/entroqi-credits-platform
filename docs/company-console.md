@@ -12,6 +12,16 @@ Configure distinct strong product tokens for `simulation`, `atlas-simulation`, `
 
 ## Staff access
 
+### Review one monthly membership
+
+In the staged console, open **定价与收费方案 → 全站会员** as an owner with every application in scope and both pricing read and write permission. Other operators cannot use these endpoints. Existing per-application pricing and publication are separate.
+
+1. Enter **全站月费（元）**, the terms version, the expiry of the cost evidence and its source. Use one month of costs for one member across all covered applications. Include support time and pay, infrastructure, suppliers, fees, taxes and risk once. The weights allocate the total internally. They do not set separate retail prices.
+2. Under **邀请奖励与退款模拟**, choose the hypothetical percentage of cash commission and percentage off one future month. Set the number of paid months and the length and used days for a refund illustration. **测算方案** compares contributions before fixed costs and checks the base charge, first purchase with incentives and discounted month separately. A negative contribution means a loss. This comparison assumes one full discount redemption. The refund illustration leaves entitlement to review.
+3. **仅保存草稿** records the exact review including failed margin checks. Verify the revision in **最近修订** and the actor and price change in **所有者与操作记录**. Edits require a new calculation. On a conflict, preserve intended edits, choose **重新载入**, check the new revision, then make and review changes again. **返回分应用方案** returns to the existing plans.
+
+This view has no publication or payment control. No commission rate, earned benefit, subscription, price offered to a customer or refund changes. See the [contract](integration-contract.md#fixed-monthly-membership-review) and [release gates](first-web-release-readiness.md#remaining-release-gates).
+
 ### Review a saved price
 
 Select **定价与收费方案 → 管理产品 → 价格修订与发布记录 → 发布此方案** for the intended revision. Reviewing an unchanged loaded draft must keep its revision, cost evidence and expiry. The confirmation identifies the product, revision, period, amount, trial and availability. Canceling review leaves the original offer untouched. A changed editor creates a separate draft before confirmation. A newer unpublished draft does not supersede the published revision.

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import ReferralPricing from '@/components/ReferralPricing.vue'
+import MembershipPricing from '@/components/MembershipPricing.vue'
 import BundlePricing from '@/components/BundlePricing.vue'
 import { computed,onBeforeUnmount,onMounted,reactive,ref,watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -20,6 +21,7 @@ type Reply<T>={data:T}
 const auth=useAuthStore(),route=useRoute(),base='/platform/pricing'
 const emit=defineEmits<{ 'application-context-change':[context:{selectedCode:string;selectedLabel:string;options:Array<{code:string;name:string;statusText:string}>}] }>()
 const selectedMonths=ref<1|3|12|24>(1),contracts=ref<Contract[]>([]),contractPage=ref(1),contractTotal=ref(0),contractError=ref('')
+const membershipOpen=ref(false),canDraftMembership=ref(false),membership=ref<InstanceType<typeof MembershipPricing>>()
 const products=ref<Product[]>([]),selected=ref(''),loading=ref(false),busy=ref(false),message=ref(''),error=ref('')
 const form=reactive({price:'',available:true,trialEnabled:false,trialDays:30,unit:'',label:'',evidenceDays:30,evidenceNote:'',salesVolume:'0',monthlyFixedCost:'0',supportMinutes:'0',supportHourlyCost:'0',paymentFixedFee:'0',paymentPercent:'0',taxPercent:'0',refundPercent:'0',targetPercent:'60'})
 const expenses=ref<Expense[]>([]),includeAi=ref(false)
@@ -47,6 +49,13 @@ async function calculate(){
   try{const result=await request.post<Reply<Calculation>>(base+'/calculate',scenario(),{signal:own.signal});if(!own.signal.aborted){calculation.value=result.data;error.value=''}}
   catch(e){if(!own.signal.aborted){calculation.value=null;error.value=e instanceof Error?e.message:'测算暂不可用'}}
   finally{if(controller===own)calculating.value=false}
+}
+function switchView(){
+  if (membershipOpen.value && !membership.value?.mayLeave()) return
+  membershipOpen.value=!membershipOpen.value
+  if(membershipOpen.value){
+    emit('application-context-change',{selectedCode:'all',selectedLabel:'全部应用',options:products.value.map(row=>({code:row.application,name:row.name,statusText:'全站会员'}))})
+  }else announce()
 }
 function announce(){emit('application-context-change',{selectedCode:product.value?.application ?? 'all',selectedLabel:product.value?.name ?? '全部应用',options:products.value.map(row=>({code:row.application,name:row.name,statusText:'定价管理'}))})}
 // Keep the exact saved quote inputs. Reviewing them must not reset the
@@ -80,8 +89,8 @@ function loadRevision(row:Version){
 }
 async function refresh(){
   const own=++generation;loading.value=true
-  try{const result=await request.get<Reply<{products:Product[]}>>(base+'/products');if(own!==generation)return;products.value=result.data.products;if(!products.value.some(row=>row.priceProductCode===selected.value))selected.value=products.value[0]?.priceProductCode ?? '';announce()}
-  catch(e){error.value=e instanceof Error?e.message:'加载失败'}finally{if(own===generation)loading.value=false}
+  try{const result=await request.get<Reply<{products:Product[];canDraftMembership?:boolean}>>(base+'/products');if(own!==generation)return;canDraftMembership.value=result.data.canDraftMembership===true;products.value=result.data.products;if(!products.value.some(row=>row.priceProductCode===selected.value))selected.value=products.value[0]?.priceProductCode ?? '';announce()}
+  catch(e){if(own===generation){canDraftMembership.value=false;error.value=e instanceof Error?e.message:'加载失败'}}finally{if(own===generation)loading.value=false}
 }
 async function save(review=false){
   if (!product.value || busy.value || loading.value) return
@@ -128,7 +137,18 @@ onBeforeUnmount(()=>{contractGeneration++;controller?.abort();if(timer)clearTime
 
 <template>
   <main class="pricing-page">
-    <header class="page-head"><div><h2>定价与收费方案</h2><p>统一测算成本、选择收费方式与试用规则，再发布到对应应用。</p></div><button class="secondary" :disabled="loading || busy" @click="refresh">刷新方案</button></header>
+    <header class="page-head">
+      <div><h2>定价与收费方案</h2>
+        <p v-if="membershipOpen">全站会员按月手动续订。此处仅供测算，草稿不会改变在售价格或邀请奖励。</p>
+        <p v-else>统一测算成本、选择收费方式与试用规则，再发布到对应应用。</p>
+      </div>
+      <div class="pricing-views">
+        <button v-if="canDraftMembership" class="secondary" :disabled="loading || busy || Boolean(publication)" @click="switchView">{{ membershipOpen?'返回分应用方案':'全站会员' }}</button>
+        <button v-if="!membershipOpen" class="secondary" :disabled="loading || busy" @click="refresh">刷新方案</button>
+      </div>
+    </header>
+    <MembershipPricing v-if="membershipOpen && canDraftMembership" ref="membership" :products="products"/>
+    <template v-else>
     <p v-if="error" role="alert" class="notice error">{{ error }}</p><p v-if="message" role="status" class="notice success">{{ message }}</p>
     <section class="card product-picker"><label>管理产品<select aria-label="管理产品" v-model="selected" :disabled="loading || busy"><option v-for="row in products" :key="row.priceProductCode" :value="row.priceProductCode">{{ row.name }}</option></select></label><span class="pill">{{ published ? '已有发布方案':'尚未定价' }}</span></section>
     <section class="plan-grid" aria-label="付款周期方案"><button v-for="row in product?.plans" :key="row.id" class="card plan-choice" :class="{chosen:selectedMonths===row.months}" :aria-pressed="selectedMonths===row.months" :disabled="busy || loading" @click="selectedMonths=row.months"><strong>{{ row.label }}</strong><span>{{ row.months }}个月使用权</span><b>{{ current(row)?.price ? displayPrice(current(row)!.price):'售价待定' }}</b><small>{{ !current(row)?'尚未发布':current(row)?.terms?.available?'已发布 · 可购买':'已停售' }}</small></button></section>
@@ -157,9 +177,11 @@ onBeforeUnmount(()=>{contractGeneration++;controller?.abort();if(timer)clearTime
     <div v-if="publication" class="modal-mask"><section role="dialog" aria-modal="true" aria-label="确认发布方案" class="modal card"><h3>{{ publication.terms?.available?'确认发布价格':'确认停售方案' }}</h3><p>{{ product?.name }} · {{ displayPrice(publication.price) }} / {{ publication.unit }}</p><p>价格修订 {{ publication.revision }}</p><p>成本证据有效至 {{ date(publication.validUntil) }}</p><p>{{ termsText(publication.terms) }} · {{ trialText(publication.terms) }}</p><p v-if="!publication.assessment.eligibleForSale" class="notice warning">成本审核未通过或已过期。可发布参考展示，但试用与购买报价将被后端阻止。</p><p>发布后，仅所选应用和周期的新购、手动续订使用新方案。已确认的报价在有效期内仍按原价结算。已付周期不补差价，到期日不变。此操作不会开启收款或自动续费。</p><label>发布原因<textarea v-model="publicationNote" placeholder="至少5个字符" /></label><label class="check"><input v-model="confirmed" type="checkbox" />我已核对应用、付款周期、总价和可购买状态</label><footer><button class="secondary" :disabled="busy" @click="publication=null">取消</button><button class="primary" :disabled="busy || !confirmed || publicationNote.trim().length<5" @click="publish">{{ publication.terms?.available?'确认发布价格并生效':'确认停售并生效' }}</button></footer></section></div>
   <ReferralPricing v-if="auth.staffRewardsEnabled&&auth.role==='developer'&&canWrite&&canPublish&&products.length===3"/>
   <BundlePricing v-if="!auth.isReadOnlyReviewer" :products="products"/>
+    </template>
 </main>
 </template>
 
 <style scoped>
+.pricing-views{display:flex;flex-wrap:wrap;gap:8px;flex-shrink:0}
 .plan-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.plan-choice{display:grid;gap:8px;text-align:left;cursor:pointer;color:#334155}.plan-choice.chosen{outline:2px solid #2f60ff;background:#f1f5ff}.plan-choice b{font-size:22px;color:#24459b}.plan-choice span{font-size:13px}.action-bar{display:flex;align-items:center;justify-content:space-between;gap:16px}.action-bar p{margin:0}.action-bar>div,.pager{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.danger{color:#a72f3b}.pager{margin-top:16px;justify-content:flex-end}@media(max-width:1050px){.plan-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.action-bar{flex-direction:column;align-items:stretch}}.pricing-page{display:grid;gap:18px;padding:16px}.page-head,.subhead,.product-picker{display:flex;align-items:center;justify-content:space-between;gap:16px}.page-head h2{margin:0;font-size:25px}.page-head p,.muted{color:#64748b;font-size:13px;line-height:1.65}.card{padding:22px;border:1px solid #e8edf8;border-top:4px solid #7193ff;border-radius:14px;background:#fff;box-shadow:0 4px 18px #1e3a8a05}.card h3{margin:0 0 16px;font-size:17px}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}.fields .wide{grid-column:1/-1}label{display:grid;gap:7px;font-size:13px;font-weight:600;color:#334155}input,select,textarea{font:inherit;font-weight:400;color:#172033;background:#fff;border:1px solid #d9e1f2;border-radius:8px;padding:10px;min-width:0;width:100%}textarea{min-height:84px;resize:vertical}.check{display:flex;align-items:center;gap:8px;margin:18px 0}.check input{width:auto}.primary,.secondary,.text{font:inherit;font-size:13px;cursor:pointer;border-radius:8px;padding:10px 15px}.primary{background:#2f60ff;color:white;border:1px solid #2f60ff}.secondary{background:#f4f7ff;color:#24459b;border:1px solid #dfe7fc}.text{color:#245eff;background:transparent;border:0}.primary:disabled,.secondary:disabled{opacity:.45;cursor:not-allowed}.policy-grid{display:grid;grid-template-columns:1.3fr 1fr;gap:18px}.preview{background:#f9faff}.candidate{font-size:32px;display:block;color:#1b3b90}.pill{background:#edf2ff;padding:8px 12px;border-radius:20px;white-space:nowrap;color:#3153a4;font-size:12px}.notice{padding:12px 16px;border-radius:8px;font-size:13px;line-height:1.6}.error{color:#a22632;background:#fff0f1}.success{color:#176b50;background:#edf9f3}.warning{color:#855c0a;background:#fff8e8}.expense{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:15px 0;border-top:1px solid #edf1f7}.ai{padding:16px;background:#f7f9ff;border-radius:8px;margin-bottom:16px}.results{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:18px}.results article{background:#f5f7ff;padding:16px;border-radius:10px}.results span{font-size:12px;color:#64748b}.results strong{display:block;font-size:21px;margin-top:8px;color:#183781}.history{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px}th,td{padding:14px 10px;border-bottom:1px solid #e8edf6;vertical-align:top}small{display:block;color:#64748b;margin-top:7px}hr{border:0;border-top:1px solid #dfe6f6;margin:22px 0}.modal-mask{position:fixed;inset:0;z-index:1000;background:#0f172a66;display:grid;place-items:center;padding:24px}.modal{width:min(600px,100%);max-height:90vh;overflow:auto}.modal footer{display:flex;justify-content:flex-end;gap:12px;margin-top:20px}@media(max-width:980px){.policy-grid{grid-template-columns:1fr}.results{grid-template-columns:repeat(2,minmax(0,1fr))}.expense{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
