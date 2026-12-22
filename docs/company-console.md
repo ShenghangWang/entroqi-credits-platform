@@ -14,7 +14,7 @@ Configure distinct strong product tokens for `simulation`, `atlas-simulation`, `
 
 ### Review one monthly membership
 
-In the staged console, open **定价与收费方案 → 全站会员** as an owner with every application in scope and both pricing read and write permission. Other operators cannot use these endpoints. Existing per-application pricing and publication are separate.
+Open **定价与收费方案 → 全站会员** as an owner with every application in scope and both pricing read and write permission. The editor offers 1, 3, 6 and 12 months. Customers would prepay the chosen term and renew manually at expiry. Other operators cannot use these endpoints. Existing per-application pricing and publication are separate.
 
 1. Under **售价与成本依据**, enter **全站月费（元）** and the monthly equivalents in **季付月均价（元）**, **半年付月均价（元）** and **年付月均价（元）**. Check the monthly unit and the one-time total for each term. Provide the terms version, expiry and source of cost evidence. Include all applications once in the monthly cost model. Application weights allocate costs internally.
 2. Under **邀请奖励与退款模拟**, review **启用邀请优惠月** and **允许已审核的邀请人获得首月佣金** separately. Set **邀请人减免比例（%）** and **首笔实付首月佣金（%）**. Discount windows always run consecutively after prepaid coverage, including during a lapse. Commission defaults off and requires separate eligibility. **测算方案** shows the combined cost of a discounted buyer, a future discount and eligible commission for each term. The recurring comparison and time-based refund example are illustrations only.

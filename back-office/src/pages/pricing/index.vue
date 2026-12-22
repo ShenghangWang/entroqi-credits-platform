@@ -139,7 +139,7 @@ onBeforeUnmount(()=>{contractGeneration++;controller?.abort();if(timer)clearTime
   <main class="pricing-page">
     <header class="page-head">
       <div><h2>定价与收费方案</h2>
-        <p v-if="membershipOpen">全站会员按月手动续订。此处仅供测算，草稿不会改变在售价格或邀请奖励。</p>
+        <p v-if="membershipOpen">全站会员可预付 1、3、6 或 12 个月，到期手动续订。测算和保存草稿不会改变在售价格或邀请奖励。</p>
         <p v-else>统一测算成本、选择收费方式与试用规则，再发布到对应应用。</p>
       </div>
       <div class="pricing-views">
