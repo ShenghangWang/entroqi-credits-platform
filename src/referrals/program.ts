@@ -1,3 +1,4 @@
+import {membershipBenefits} from '../checkout/prepaid-reviews.js';
 import {safetyPeriod} from './safety.js';
 import {setTimeout as delay} from 'node:timers/promises';
 import type { Database, DatabaseClient } from '../db/pool.js';
@@ -36,7 +37,7 @@ export async function payee(c:DatabaseClient,subject:string){
 }
 
 export class ReferralProgram {
-  constructor(private db:Database,private now=Date.now) {}
+  constructor(private db:Database,private now=Date.now,private prepaid=false) {}
 
   async settings(){
     const history=(await this.db.query(`select scope_key scope,revision,bps,actor,reason,effective_ms changedAt
@@ -111,7 +112,7 @@ export class ReferralProgram {
       if(source){
         const owner=(await c.query<{subject:string}>(`select subject from referral_members where code=$1 and closed=0 and joined_ms<=$2 for update`,[source,joinedAt])).rows[0];
         if(!owner||owner.subject===subject)throw new BadRequestError('Invalid referral code');
-        discount=(await rate(c,'discount',joinedAt)).bps;
+        if (!this.prepaid) discount=(await rate(c,'discount',joinedAt)).bps;
       }
       const earned=source?await atRegistration(c,source,joinedAt):null;
       await c.query(`insert into referral_members(subject,code,joined_ms,source_code,discount_bps,member_epoch,member_version,member_clearance)
@@ -146,7 +147,7 @@ export class ReferralProgram {
       // Capture only future benefits. A personal owner decision takes precedence.
       const at=this.now();
       const earned=await atRegistration(c,code,at);
-      const discount=await rate(c,'discount',at);
+      const discount=this.prepaid?{bps:0}:await rate(c,'discount',at);
       await c.query(`update referral_members set source_code=$1, claimed_ms=$2, discount_bps=$3,
         member_epoch=$4, member_version=$5, member_clearance=$6
         where subject=$7 and source_code is null and detached_ms is null and closed=0`,
@@ -160,6 +161,10 @@ export class ReferralProgram {
       left join referral_members inviter on inviter.code=m.source_code
       where m.subject=$1 and m.closed=0`,[subject])).rows[0];
     if(!owner)throw new ForbiddenError('Account unavailable');
+    const usage=await Promise.all(companyApplications.map(a=>usageBalance(this.db,subject,a.application,this.now())));
+    const invitation={code:owner.source_code,active:!!owner.active};
+    if (this.prepaid) return {...(includeInvitation?{invitation}:{}),usage,code:owner.code,
+      ...await membershipBenefits(this.db,subject,this.now())};
     const rewards=(await this.db.query<{bps:number}>(`select discount_bps bps from referral_members
       where source_code=$1 and discount_bps>0 and consumed=0 and (reservation is null or
       (reserved_until<=$2 and not exists (select 1 from alipay_subscription_orders o where o.quote_id=reservation and o.status<>'closed')))
@@ -168,10 +173,8 @@ export class ReferralProgram {
     const recipient=(await this.db.query<{id:string}>(`select cast(e.user_id as char) id from customer_external_identities e
       join users u on u.id=e.user_id where e.subject=$1 and e.issuer=$2 and u.status='active'`,[subject,COMPANY_ISSUER])).rows[0]?.id;
     const balance=recipient?await statement(this.db,recipient,this.now()):{commissionMinor:'0',heldMinor:'0',availableMinor:'0',reviewMinor:'0',refundMinor:'0',schedule:[],requests:[]};
-    const usage=await Promise.all(companyApplications.map(a=>usageBalance(this.db,subject,a.application,this.now())));
     const paid=(await this.db.query<{n:string}>(`select count(distinct buyer) n from referral_quotes
       where referrer_code=$1 and sale_state='paid'`,[owner.code])).rows[0]!;
-    const invitation={code:owner.source_code,active:!!owner.active};
     return {...(includeInvitation?{invitation}:{}),paidInvitees:Number(paid.n),safetyDays:(await safetyPeriod(this.db)).days,usage,code:owner.code,available:rewards.length,nextBps:rewards[0]?.bps??0,discountBps:(await rate(this.db,'discount')).bps,
       commissionBps,...balance};
   }

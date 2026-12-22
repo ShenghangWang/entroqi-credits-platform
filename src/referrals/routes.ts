@@ -5,9 +5,9 @@ import { DomainError } from '../domain/errors.js';
 import { ReferralProgram, type Registration } from './program.js';
 
 import {Payouts} from './payouts.js';
-export function registerReferrals(app:FastifyInstance,db:Database,keys:Buffer[]){
+export function registerReferrals(app:FastifyInstance,db:Database,keys:Buffer[],prepaid=false){
   if(!keys.length)return;
-  const program=new ReferralProgram(db);
+  const program=new ReferralProgram(db,Date.now,prepaid);
   app.post<{Body:Registration&{requestId?:string;claimCode?:string;includeInvitation?:boolean}}>('/v1/referrals',{
     bodyLimit:1024,
     onRequest:async(req,reply)=>{
@@ -27,6 +27,7 @@ export function registerReferrals(app:FastifyInstance,db:Database,keys:Buffer[])
       if (claimCode!==undefined && (!includeInvitation || source!==null || requestId!==undefined)) {
         return reply.code(400).send({error:'invalid_invitation_request'});
       }
+      if (prepaid && requestId) return reply.code(403).send({error:'no_rehearsal_payout'});
       await program.register(req.body);
       if(claimCode!==undefined)await program.claim(subject,claimCode);
       if(req.body.requestId)await new Payouts(db).request(req.body.subject,req.body.requestId);

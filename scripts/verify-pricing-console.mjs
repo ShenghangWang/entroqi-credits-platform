@@ -28,14 +28,19 @@ try{
   const back=()=>page.getByRole('button',{name:'返回分应用方案'}).click();
   const saveReview=membershipPanel.getByRole('button',{name:'仅保存草稿'});
   await openMembership();
+  await membershipPanel.getByLabel('年付月均价（元）',{exact:true}).waitFor();
+  assert.equal(await membershipPanel.getByLabel('年付月均价（元）',{exact:true}).inputValue(),'17.00');
+  assert.ok(await membershipPanel.getByLabel('启用邀请优惠月').isChecked());
+  assert.ok(!await membershipPanel.getByLabel('允许已审核的邀请人获得首月佣金').isChecked());
   for (const [label,value] of [['全站月费','24.00'],['条款版本','fixture-1'],['成本依据与日期','仅用于隔离环境的成本测算示例'],
-    ['客服时长','6'],['人工每小时','60'],['单价（CNY）','4'],['首月或每月佣金','50'],['邀请人减免比例','25']]) {
+    ['客服时长','6'],['人工每小时','60'],['单价（CNY）','4'],['首笔实付首月佣金','50'],['邀请人减免比例','25']]) {
     await membershipPanel.getByLabel(label).fill(value);
   }
   const calculateReview=()=>membershipPanel.getByRole('button',{name:'测算方案'}).click();
   await calculateReview();
   await results.waitFor();
-  assert.deepEqual(await results.locator('dd').allTextContents(),['¥42.00','¥36.00','¥24.00','¥0.00']);
+  assert.match(await results.innerText(),/12 个月 · 预付 ¥204.00/);
+  assert.deepEqual(await results.locator('dl').last().locator('dd').allTextContents(),['¥42.00','¥36.00','¥24.00','¥0.00']);
   assert.match(await results.innerText(),/应退本金 ¥16.00.*佣金 ¥4.00/);
   assert.equal(await membershipPanel.getByRole('button',{name:/发布/}).count(),0);
   await membershipPanel.getByLabel('全站月费').fill('23.99');
@@ -49,23 +54,25 @@ try{
   await openMembership();
   await results.waitFor();
   assert.equal(await membershipPanel.getByLabel('全站月费').inputValue(),'24.00');
-  assert.equal(await membershipPanel.getByLabel('首月或每月佣金').inputValue(),'50');
-  await membershipPanel.getByLabel('首月或每月佣金').fill('20');
+  assert.equal(await membershipPanel.getByLabel('首笔实付首月佣金').inputValue(),'50');
+  await membershipPanel.getByLabel('首笔实付首月佣金').fill('20');
   await results.waitFor({state:'detached'});
   await calculateReview();
   await results.waitFor();
-  assert.deepEqual(await results.locator('dd').allTextContents(),['¥42.00','¥36.00','¥31.20','¥21.60']);
+  assert.match(await results.innerText(),/12 个月 · 预付 ¥204.00/);
+  assert.deepEqual(await results.locator('dl').last().locator('dd').allTextContents(),['¥42.00','¥36.00','¥31.20','¥21.60']);
   await saveReview.click();
   await membershipPanel.getByRole('status').filter({hasText:'已保存修订 2'}).waitFor();
   await back();
   await openMembership();
   await results.waitFor();
-  assert.equal(await membershipPanel.getByLabel('首月或每月佣金').inputValue(),'20');
+  assert.equal(await membershipPanel.getByLabel('首笔实付首月佣金').inputValue(),'20');
   assert.deepEqual((await call('/membership')).map(row=>row.review.proposal.comparison.commissionBps),[2000,5000]);
   await membershipPanel.getByLabel('支付费率').fill('1.25');
   await calculateReview();
   await results.waitFor();
-  assert.deepEqual(await results.locator('dd').allTextContents(),['¥41.10','¥35.10','¥30.30','¥20.70']);
+  assert.match(await results.innerText(),/12 个月 · 预付 ¥204.00/);
+  assert.deepEqual(await results.locator('dl').last().locator('dd').allTextContents(),['¥41.10','¥35.10','¥30.30','¥20.70']);
   page.once('dialog',dialog=>dialog.accept());
   await membershipPanel.getByRole('button',{name:'重新载入'}).click();
   await page.waitForFunction(()=>document.querySelector('section.membership input[type=number]')?.value==='0');

@@ -14,12 +14,14 @@ type Scenario = {
 }
 type Proposal = {
   expectedRevision:number; validUntil:number; termsVersion:string; evidenceNote:string
+  prepaid?: {quarterly:string;halfYear:string;annual:string;discountEnabled:boolean;commissionEnabled:boolean}
   scenario:Scenario; weights:{application:string;weight:number}[]
   comparison:{commissionBps:number;discountBps:number;paidMonths:number;termDays:number;usedDays:number}
 }
 type Review = {
   proposal:Proposal; fingerprint:string; passesFloor:boolean
   snapshot:{amountMinor:string;lines:{application:string;amountMinor:string}[]}
+  schedule?: {months:number;totalMinor:string;discountedMonthMinor:string;firstContributionMinor:string;coversTarget:boolean}[]
   model:{
     monthlyMinor:string; discountMinor:string; commissionMinor:string; firstMonthMinor:string
     renewalWithCommissionMinor:string; noRewardsMinor:string; discountOnlyMinor:string
@@ -35,9 +37,10 @@ const expense = ():Expense => ({label:'共享基础设施',category:'infrastruct
 const empty = ():Proposal => ({
   expectedRevision:0, termsVersion:'', evidenceNote:'', validUntil:Date.now()+30*86400000,
   weights:props.products.map(({application})=>({application,weight:1})),
-  comparison:{commissionBps:0,discountBps:0,paidMonths:3,termDays:30,usedDays:10},
+  prepaid:{quarterly:'19.00',halfYear:'18.00',annual:'17.00',discountEnabled:true,commissionEnabled:false},
+  comparison:{commissionBps:2500,discountBps:2500,paidMonths:3,termDays:30,usedDays:10},
   scenario:{
-    retailPrice:'', salesVolume:'0', monthlyFixedCost:'0', supportMinutes:'', supportHourlyCost:'',
+    retailPrice:'20.00', salesVolume:'0', monthlyFixedCost:'0', supportMinutes:'', supportHourlyCost:'',
     paymentFixedFee:'0', paymentFeeBps:0, taxReserveBps:0, refundReserveBps:0, targetMarginBps:6000,
     expenses:[expense()],
   },
@@ -96,11 +99,15 @@ function openLatest(){
   const latest=versions.value[0]
   const draft:Proposal=latest?JSON.parse(JSON.stringify(latest.review.proposal)):empty()
   draft.expectedRevision=latest?.revision ?? 0
+  if(!draft.prepaid){
+    draft.prepaid=empty().prepaid
+    draft.comparison.commissionBps=draft.comparison.discountBps=2500
+  }
   form.value=draft
   rates.value=ratesOf(draft)
   original.value=JSON.stringify(proposal.value)
   ready.value=true
-  preview.value=latest?.review
+  preview.value=latest?.review.schedule ? latest.review : undefined
 }
 function refresh(){
   if (!mayLeave()) return
@@ -137,8 +144,8 @@ onMounted(refresh)
 <template>
   <section aria-label="全站会员草稿" class="membership">
     <div class="row">
-      <div><h3>全站会员 · 每月一个总价</h3>
-        <p>包含全部应用，每次购买一个月。{{ versions.length ? '最新修订 '+versions[0].revision : '尚无已保存的草稿' }}</p>
+      <div><h3>全站会员 · 按期预付</h3>
+        <p>包含全部应用，一次付清，手动续订。{{ versions.length ? '最新修订 '+versions[0].revision : '尚无已保存的草稿' }}</p>
       </div>
       <button type="button" :disabled="busy" @click="refresh">重新载入</button>
     </div>
@@ -149,6 +156,11 @@ onMounted(refresh)
         <h4>售价与成本依据</h4>
         <div class="fields">
           <label>全站月费（元）<input v-model.trim="form.scenario.retailPrice" required inputmode="decimal" placeholder="输入总价" /></label>
+          <template v-if="form.prepaid">
+            <label>季付月均价（元）<input v-model.trim="form.prepaid.quarterly" required inputmode="decimal" /></label>
+            <label>半年付月均价（元）<input v-model.trim="form.prepaid.halfYear" required inputmode="decimal" /></label>
+            <label>年付月均价（元）<input v-model.trim="form.prepaid.annual" required inputmode="decimal" /></label>
+          </template>
           <label>条款版本<input v-model.trim="form.termsVersion" required maxlength="128" placeholder="例如 v1" /></label>
           <label>成本证据有效至（北京时间）<input v-model="expiry" required type="date" /></label>
           <label class="wide">成本依据与日期<textarea v-model="form.evidenceNote" required minlength="10" maxlength="300" rows="2" placeholder="记录人工、基础设施与税费假设，至少 10 个字。"/></label>
@@ -177,9 +189,13 @@ onMounted(refresh)
           <label v-for="item of form.weights" :key="item.application">{{ nameOf(item.application) }} · 权重<input v-model.number="item.weight" type="number" required min="1" /></label>
         </div>
         <h4>邀请奖励与退款模拟</h4>
-        <p>按一位直接受邀人计算，假设邀请人会用完一个月的优惠。以下参数仅用于比较，不发放奖励。</p>
+        <p>按一位直接受邀人计算，假设邀请人会用完一个月的优惠。草稿仅供演练，不发放奖励。优惠月从已付期和排队优惠结束后连续计算，停订不停表，过期不补。</p>
         <div class="fields">
-          <label>首月或每月佣金（%）<input v-model.number="rates.commissionBps" type="number" required min="0" max="100" step="0.01" /></label>
+          <template v-if="form.prepaid">
+            <label><input v-model="form.prepaid.discountEnabled" type="checkbox" />启用邀请优惠月</label>
+            <label><input v-model="form.prepaid.commissionEnabled" type="checkbox" />允许已审核的邀请人获得首月佣金</label>
+          </template>
+          <label>首笔实付首月佣金（%）<input v-model.number="rates.commissionBps" type="number" required min="0" max="99" step="0.01" /></label>
           <label>邀请人减免比例（%）<input v-model.number="rates.discountBps" type="number" required min="0" max="99" step="0.01" /></label>
           <label>受邀人付费月数<input v-model.number="form.comparison.paidMonths" type="number" required min="1" max="12" /></label>
           <label>退款示例 · 当期天数<input v-model.number="form.comparison.termDays" type="number" required min="28" max="31" /></label>
@@ -193,6 +209,18 @@ onMounted(refresh)
         <h4>{{ money(preview.snapshot.amountMinor) }} / 月 · {{ form.comparison.paidMonths }} 个月累计贡献</h4>
         <button type="button" class="primary" :disabled="busy || !dirty || !key" @click="save">仅保存草稿</button>
       </div>
+      <div v-if="preview.schedule">
+        <h4>各期限测算 · 仅限直接邀请的首次付款</h4>
+        <p>首月压力测算同时计入买家享受优惠、邀请人最高减免与已启用的首月佣金。续订不再计佣。</p>
+        <dl class="totals">
+          <div v-for="term in preview.schedule" :key="term.months">
+            <dt>{{ term.months }} 个月 · 预付 {{ money(term.totalMinor) }}</dt>
+            <dd>优惠月 {{ money(term.discountedMonthMinor) }}</dd>
+            <p :class="term.coversTarget?'good':'warn'">首月贡献 {{ money(term.firstContributionMinor) }} · {{ term.coversTarget?'达标':'未达标' }}</p>
+          </div>
+        </dl>
+      </div>
+      <h4>月付情景比较 · 含未采用的持续付佣假设</h4>
       <p>已扣除每笔直接成本与预留，未扣除公司固定开支。负数表示亏损。</p>
       <dl class="totals">
         <div><dt>无奖励</dt><dd>{{ money(model.noRewardsMinor) }}</dd></div>
@@ -234,4 +262,5 @@ button.primary{background:#2957d6;border-color:#2957d6;color:white}button:disabl
 dt{font-size:13px;color:#435579}dd{margin:6px 0 0;font-size:22px;font-weight:650;color:#1e47ad;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .results p{margin-top:10px}.warn,.good{padding:12px;border-radius:9px}.warn{background:#fff5e4;color:#8e4906}.good{background:#e7f8f1;color:#12644a}
 details{margin-top:12px;overflow-wrap:anywhere}summary{cursor:pointer}
+.membership input[type=checkbox]{width:18px;height:18px;min-height:0;vertical-align:middle}
 </style>

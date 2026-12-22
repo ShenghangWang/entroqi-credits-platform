@@ -755,6 +755,37 @@ MIGRATIONS.push({ name: '000021_profile_invitations', statements: [
   'ALTER TABLE referral_members ADD COLUMN claimed_ms BIGINT UNSIGNED NULL'
 ] });
 
+MIGRATIONS.push({name:'000022_prepaid_reviews',statements:[
+ `CREATE TABLE IF NOT EXISTS membership_reviews (
+  id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  subject VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  snapshot JSON NOT NULL, digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  expires_ms BIGINT UNSIGNED NOT NULL, accepted_ms BIGINT UNSIGNED NULL,
+  receipt_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  payment_ref VARCHAR(160) CHARACTER SET ascii COLLATE ascii_bin UNIQUE NULL,
+  paid_ms BIGINT UNSIGNED NULL, starts_ms BIGINT UNSIGNED NOT NULL, ends_ms BIGINT UNSIGNED NOT NULL,
+  cancelled_ms BIGINT UNSIGNED NULL,
+  INDEX review_customer(subject,ends_ms), INDEX review_pending(subject,expires_ms)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS membership_rewards (
+  buyer VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  review_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  payee VARCHAR(191) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  window_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL UNIQUE,
+  decision JSON NOT NULL, starts_ms BIGINT UNSIGNED NULL, ends_ms BIGINT UNSIGNED NULL,
+  used_by CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL, reversed_ms BIGINT UNSIGNED NULL,
+  FOREIGN KEY(review_id) REFERENCES membership_reviews(id),
+  FOREIGN KEY(used_by) REFERENCES membership_reviews(id),
+  INDEX reward_coverage(payee,ends_ms)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS membership_refund_reviews (
+  id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  review_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, recorded_ms BIGINT UNSIGNED NOT NULL,
+  evidence JSON NOT NULL, FOREIGN KEY(review_id) REFERENCES membership_reviews(id)
+ ) ENGINE=InnoDB`,
+]});
+DOWN_TABLES.unshift('membership_refund_reviews','membership_rewards','membership_reviews');
+
 function mysqlConfig() {
   return {
     host: process.env.MYSQL_HOST ?? "127.0.0.1",

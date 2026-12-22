@@ -16,11 +16,11 @@ Configure distinct strong product tokens for `simulation`, `atlas-simulation`, `
 
 In the staged console, open **定价与收费方案 → 全站会员** as an owner with every application in scope and both pricing read and write permission. Other operators cannot use these endpoints. Existing per-application pricing and publication are separate.
 
-1. Enter **全站月费（元）**, the terms version, the expiry of the cost evidence and its source. Use one month of costs for one member across all covered applications. Include support time and pay, infrastructure, suppliers, fees, taxes and risk once. The weights allocate the total internally. They do not set separate retail prices.
-2. Under **邀请奖励与退款模拟**, choose the hypothetical percentage of cash commission and percentage off one future month. Set the number of paid months and the length and used days for a refund illustration. **测算方案** compares contributions before fixed costs and checks the base charge, first purchase with incentives and discounted month separately. A negative contribution means a loss. This comparison assumes one full discount redemption. The refund illustration leaves entitlement to review.
+1. Under **售价与成本依据**, enter **全站月费（元）** and the monthly equivalents in **季付月均价（元）**, **半年付月均价（元）** and **年付月均价（元）**. Check the monthly unit and the one-time total for each term. Provide the terms version, expiry and source of cost evidence. Include all applications once in the monthly cost model. Application weights allocate costs internally.
+2. Under **邀请奖励与退款模拟**, review **启用邀请优惠月** and **允许已审核的邀请人获得首月佣金** separately. Set **邀请人减免比例（%）** and **首笔实付首月佣金（%）**. Discount windows always run consecutively after prepaid coverage, including during a lapse. Commission defaults off and requires separate eligibility. **测算方案** shows the combined cost of a discounted buyer, a future discount and eligible commission for each term. The recurring comparison and time-based refund example are illustrations only.
 3. **仅保存草稿** records the exact review including failed margin checks. Verify the revision in **最近修订** and the actor and price change in **所有者与操作记录**. Edits require a new calculation. On a conflict, preserve intended edits, choose **重新载入**, check the new revision, then make and review changes again. **返回分应用方案** returns to the existing plans.
 
-This view has no publication or payment control. No commission rate, earned benefit, subscription, price offered to a customer or refund changes. See the [contract](integration-contract.md#fixed-monthly-membership-review) and [release gates](first-web-release-readiness.md#remaining-release-gates).
+This view has no publication or payment control. No commission rate, earned benefit, subscription, price offered to a customer or refund changes. See the [prepaid review contract](integration-contract.md#prepaid-membership-rehearsal) and [release gates](first-web-release-readiness.md#remaining-release-gates).
 
 ### Review a saved price
 

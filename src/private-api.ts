@@ -5,6 +5,8 @@ import { COMPANY_ISSUER } from './company/registry.js';
 import {registerBundleRoutes} from './pricing/bundle-routes.js';
 import { registerPricingRoutes, type PricingOperator } from "./pricing/routes.js";
 import { registerCompanyRoutes, type PlatformOperator } from './company/routes.js';
+import { PrepaidLedger } from './checkout/prepaid-ledger.js';
+import { registerPrepaidReview } from './checkout/prepaid-route.js';
 import { registerCommercialRoutes } from './pricing/commercial-routes.js';
 import { closeCustomer } from "./customer/close-customer.js";
 import { ConflictError } from "./domain/errors.js";
@@ -61,11 +63,13 @@ export function parseCredentials(raw: string): ServiceCredential[] {
 const digest = (value: string) => createHash("sha256").update(value).digest();
 export async function buildPrivateApp(db: Database, supplied: ServiceCredential[], pricingOperators: PricingOperator[] = [], platformOperators: PlatformOperator[] = [], platformOperatorFile?: string, checkout?: AlipayOrders) {
   if (process.env.CREDITS_STAFF_TOTP_KEY_FILE && pricingOperators.length) throw new Error('Disable legacy pricing bearer credentials when requiring staff TOTP');
+  const rehearsal = process.env.CREDITS_MEMBERSHIP_REHEARSAL === '1';
+  if (rehearsal && (checkout || process.env.NODE_ENV === 'production')) throw new Error('Membership rehearsal requires isolation');
   const credentials = parseCredentials(JSON.stringify(supplied)).map(c => ({ ...c, hash: digest(c.token) }));
   if (credentials.some(c => c.identityMode === 'company')) await registerIdentityNamespaces(db, credentials);
   const app = Fastify({ logger: false, bodyLimit: 4096, requestTimeout: 10_000, ajv: { customOptions: { removeAdditional: false } } });
   registerMeter(app,db,credentials.filter(c=>c.permissions.includes('usage')));
-  registerReferrals(app, db, credentials.filter(c=>c.permissions.includes('referrals')).map(c=>c.hash));
+  registerReferrals(app, db, credentials.filter(c=>c.permissions.includes('referrals')).map(c=>c.hash),rehearsal);
   app.get("/health", () => ({ status: "ok" }));
   app.get("/health/db", async (_req, reply) => {
     try { await db.query("select 1"); return { status: "ok" }; }
@@ -87,7 +91,7 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
     // A managed caller must be an authorized product backend, after its staff authorization.
     // No browser-supplied role, application, wallet ID, balance or registration policy is accepted.
     try {
-      if (action === "close") { const result = await closeCustomer(db, caller.issuer, subject, caller.identityMode === 'company'); return caller.identityMode === 'company' ? { ...result, issuer: caller.issuer, application: caller.application } : result; }
+      if (action === "close") { const result = await closeCustomer(db, caller.issuer, subject, caller.identityMode === 'company', rehearsal); return caller.identityMode === 'company' ? { ...result, issuer: caller.issuer, application: caller.application } : result; }
       if (action === 'unlink') return await unlinkCompanyApplication(db, caller.issuer, subject, caller.application);
       const result = await db.withTransaction(async client => {
         if (action === "provision") {
@@ -123,8 +127,9 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
     }
   });
   registerPricingRoutes(app, db, pricingOperators, credentials);
-  registerCommercialRoutes(app,db,credentials,checkout?.restriction);
-  registerBundleRoutes(app,db,credentials,!!checkout?.restriction);
+  if (rehearsal) registerPrepaidReview(app,db,credentials);
+  registerCommercialRoutes(app,db,credentials,checkout?.restriction,rehearsal ? new PrepaidLedger(db) : undefined);
+  registerBundleRoutes(app,db,credentials,rehearsal || !!checkout?.restriction);
   if (checkout) registerAlipayOrderRoute(app, checkout, credentials);
   await registerCompanyRoutes(app, db, credentials, platformOperators, platformOperatorFile, pricingOperators.map(item => item.token));
   await app.ready();

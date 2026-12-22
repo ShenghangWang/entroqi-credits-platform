@@ -1,3 +1,4 @@
+import type { PrepaidLedger } from '../checkout/prepaid-ledger.js';
 import { featureCoverage } from './feature-policy.js';
 import type { RestrictedPurchase } from '../checkout/restricted-purchase.js';
 import type { FastifyInstance } from 'fastify';
@@ -7,7 +8,7 @@ import { createHash,timingSafeEqual } from 'node:crypto';
 import { DomainError } from '../domain/errors.js';
 import { CommercialService, productQuote } from './commercial-service.js';
 const digest=(text:string)=>createHash('sha256').update(text).digest();
-export function registerCommercialRoutes(app:FastifyInstance,db:Database,credentials:ServiceCredential[],restriction?:RestrictedPurchase){
+export function registerCommercialRoutes(app:FastifyInstance,db:Database,credentials:ServiceCredential[],restriction?:RestrictedPurchase,membership?:PrepaidLedger){
   const commercial=new CommercialService(db);
   app.post<{Body:{subject:string;action:'status'|'features'|'trial'|'quote';version:string;expectedPriceVersionId?:string;idempotencyKey?:string}}>('/v1/commercial',{
     schema:{body:{type:'object',additionalProperties:false,required:['subject','action','version'],properties:{subject:{type:'string',pattern:'^[A-Za-z0-9_-]{1,191}$'},action:{enum:['status','features','trial','quote']},version:{type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'},expectedPriceVersionId:{type:'string',pattern:'^[a-f0-9-]{36}$'},idempotencyKey:{type:'string',pattern:'^[a-f0-9-]{36}$'}}}},
@@ -22,8 +23,11 @@ export function registerCommercialRoutes(app:FastifyInstance,db:Database,credent
     if(action==='status'||action==='features'?(expectedPriceVersionId!==undefined||idempotencyKey!==undefined):!expectedPriceVersionId || action==='trial'&&idempotencyKey!==undefined || action==='quote'&&!idempotencyKey)return reply.code(400).send({error:'invalid_action_fields'});
     const who={application:client.application,issuer:client.issuer,subject};
     try {
-      if (action === 'features') return featureCoverage(await commercial.access(who,version));
-      if (action === 'status') return await commercial.access(who, version);
+      if (action === 'features' || action === 'status') {
+        const access = await membership?.access(who,version) ?? await commercial.access(who,version);
+        return action === 'features' ? featureCoverage(access) : access;
+      }
+      if (membership) return reply.code(403).send({error:'membership_only'});
       if (restriction) {
         if (action !== 'quote' || !client.permissions.includes('checkout')) return reply.code(403).send({error:'forbidden'});
         return productQuote(await restriction.accept(who, version, expectedPriceVersionId!, idempotencyKey!));

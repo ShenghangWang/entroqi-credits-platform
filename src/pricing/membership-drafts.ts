@@ -1,3 +1,4 @@
+import { durations, termRates, type PrepaidSettings } from "./prepaid.js";
 import { randomUUID } from "node:crypto";
 import { reviewPrincipalRefund } from "../checkout/principal-refund.js";
 import type { Database } from "../db/pool.js";
@@ -15,6 +16,7 @@ const day = 86_400_000;
 const scale = 10_000n;
 
 export interface MembershipProposal {
+  prepaid?: PrepaidSettings;
   expectedRevision: number;
   termsVersion: string;
   evidenceNote: string;
@@ -38,7 +40,9 @@ function integer(value: number, min: number, max: number) {
 
 /** Test alternative acquisition costs without consulting or changing any actual referral policy. */
 export function previewMembership(input: MembershipProposal, now: number) {
-  if (!fields(input, "comparison,evidenceNote,expectedRevision,scenario,termsVersion,validUntil,weights") ||
+  if (!fields(input, input?.prepaid !== undefined ?
+      "comparison,evidenceNote,expectedRevision,prepaid,scenario,termsVersion,validUntil,weights" :
+      "comparison,evidenceNote,expectedRevision,scenario,termsVersion,validUntil,weights") ||
       !integer(input.expectedRevision, 0, Number.MAX_SAFE_INTEGER - 1) ||
       !integer(input.validUntil, now + 1, now + 366 * day) ||
       typeof input.evidenceNote !== "string" || input.evidenceNote.trim().length < 10 || input.evidenceNote.length > 300 ||
@@ -46,7 +50,7 @@ export function previewMembership(input: MembershipProposal, now: number) {
     throw new BadRequestError("请核对修订、成本依据、有效期和测算条件。");
   }
   const { commissionBps, discountBps, paidMonths, termDays, usedDays } = input.comparison;
-  if (!integer(commissionBps, 0, 10000) || !integer(discountBps, 0, 9900) || !integer(paidMonths, 1, 12) ||
+  if (!integer(commissionBps, 0, input.prepaid ? 9900 : 10000) || !integer(discountBps, 0, 9900) || !integer(paidMonths, 1, 12) ||
       !integer(termDays, 28, 31) || !integer(usedDays, 0, termDays)) {
     throw new BadRequestError("请核对佣金、优惠比例、付费月数与退款示例天数。");
   }
@@ -87,7 +91,18 @@ export function previewMembership(input: MembershipProposal, now: number) {
   };
   const proposal = structuredClone(input);
   proposal.weights = snapshot.lines.map(({application, weight}) => ({ application, weight }));
-  const review = { proposal, snapshot, model, passesFloor, reason };
+  const rates = input.prepaid !== undefined ? termRates(snapshot.scenario.retailPrice, input.prepaid) : undefined;
+  const schedule = rates && durations.map(months => {
+    const base = BigInt(rates[months]);
+    const actual = base - (input.prepaid?.discountEnabled ? base * BigInt(discountBps) / scale : 0n);
+    const commission = input.prepaid?.commissionEnabled ? actual * BigInt(commissionBps) / scale : 0n;
+    // Stress case includes a discounted buyer AND the cost of their inviter's most expensive month.
+    const reward = input.prepaid?.discountEnabled ? coupon : 0n;
+    const first = actual - direct - ceilBps(actual, cost.revenueReserveBps) - commission - reward;
+    return { months, totalMinor: String(base * BigInt(months)), discountedMonthMinor: String(actual),
+      firstContributionMinor: String(first), coversTarget: first >= ceilBps(actual, targetBps) };
+  });
+  const review = { proposal, snapshot, model, passesFloor, reason, ...(schedule ? {schedule} : {}) };
   return { ...review, fingerprint: requestHash(review) };
 }
 

@@ -7,7 +7,7 @@ import { comparePoints } from "../domain/points.js";
  * Financial identity is retained; reusable login identifiers are released atomically.
  * Returning users must receive a new immutable product subject.
  */
-export async function closeCustomer(db: Database, issuer: string, subject: string, company = false): Promise<{ closed: true }> {
+export async function closeCustomer(db: Database, issuer: string, subject: string, company = false, membership = false): Promise<{ closed: true }> {
   return db.withTransaction(async client => {
     await client.query(`insert into customer_external_identities (issuer, subject) values ($1, $2)
       on duplicate key update issuer = issuer`, [issuer, subject]);
@@ -15,6 +15,12 @@ export async function closeCustomer(db: Database, issuer: string, subject: strin
       "select user_id, account_id from customer_external_identities where issuer = $1 and subject = $2 for update", [issuer, subject]);
     const row = mapping.rows[0];
     if (!row) throw new Error("Missing customer mapping");
+    if (membership && company && issuer===COMPANY_ISSUER) {
+      const outstanding = await client.query(`select id from membership_reviews where subject=$1
+        and cancelled_ms is null and ((payment_ref is not null and ends_ms>$2)
+        or (payment_ref is null and accepted_ms is not null and expires_ms>$2)) limit 1 for update`,[subject,Date.now()]);
+      if (outstanding.rows.length) throw new ConflictError('Resolve the outstanding membership before closure');
+    }
     if(company && issuer===COMPANY_ISSUER) await client.query('update referral_members set closed=1 where subject=$1',[subject]);
     if (row.user_id === null) {
       // Tombstone even a subject which has never provisioned a wallet. A delayed
