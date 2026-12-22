@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { afterAll, describe, expect, it } from "vitest";
 import { loadEnv } from "../src/config/env.js";
 import { createDatabase } from "../src/db/pool.js";
@@ -44,6 +45,16 @@ async function enumColumnValues(tableName: string, columnName: string): Promise<
 }
 
 describe("phase 1 schema contract", () => {
+  it("reports every applied migration in the qualified database through db:status", async () => {
+    const applied = await db.query<{ name: string }>("select name from schema_migrations");
+    const output = execFileSync(process.execPath, ["scripts/db-status.cjs"], { encoding: "utf8" });
+    const entries = output.trim().split(/\r?\n/).map(line => line.trim().split(/\s+/));
+
+    expect(entries).toHaveLength(applied.rows.length);
+    expect(entries).toEqual(expect.arrayContaining(applied.rows.map(({ name }) => ["up", name])));
+    expect(entries).toContainEqual(["up", "000022_prepaid_reviews"]);
+  });
+
   it("uses InnoDB for every migrated table in the qualified database", async () => {
     const result = await db.query<{ table_name: string; engine: string }>(`
       select table_name as table_name, engine as engine from information_schema.tables

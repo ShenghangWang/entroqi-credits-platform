@@ -747,8 +747,6 @@ MIGRATIONS.push({name:'000020_subscription_benefits',statements:[
 ]});
 DOWN_TABLES.unshift('benefit_usage','benefit_terms','benefit_controls','commission_requests');
 
-const MIGRATION_NAMES = MIGRATIONS.map((migration) => migration.name);
-
 // NULL preserves legacy registration attribution. A claim never rewrites the
 // origin of a registration event, even if the outbox retries it after a claim.
 MIGRATIONS.push({ name: '000021_profile_invitations', statements: [
@@ -868,6 +866,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  MIGRATION_NAMES,
+  MIGRATION_NAMES: MIGRATIONS.map(({ name }) => name),
   ensureWalletUniqueness
 };
