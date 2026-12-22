@@ -9,7 +9,7 @@ import { canDraftMembership, type PlatformOperator } from './operators.js';
 import { calculateCostScenario } from '../pricing/cost-calculator.js';
 import { type DraftPrice } from '../pricing/catalog.js';
 import { SubscriptionCatalog } from '../pricing/subscription-catalog.js';
-import { MembershipDrafts, previewMembership, type MembershipProposal, type SaveMembershipDraft } from '../pricing/membership-drafts.js';
+import { MembershipDrafts, membershipEditor, previewMembership, type MembershipProposal, type SaveMembershipDraft } from '../pricing/membership-drafts.js';
 import { companyApplications,COMPANY_ISSUER } from '../company/registry.js';
 import { DomainError,ForbiddenError } from '../domain/errors.js';
 interface Access {
@@ -105,7 +105,17 @@ export function registerBackOfficePricing(app:FastifyInstance,db:Database,access
       intervalMonths:{type:'integer',enum:[1,3,12,24]},discountBps:{type:'integer',minimum:0,maximum:9900},source:{enum:['latest','published']}}
   }}},(request,reply)=>execute(()=>bundles.preview(request.body,access.caller(request)!.applications),reply));
   app.post<{Body:{reviewFingerprint:string|null;versionId:string;expectedPublishedId:string|null;note:string;idempotencyKey:string}}>(base+'/bundles/publish',{preHandler:guard('publish'),schema:{body:{type:'object',additionalProperties:false,required:['reviewFingerprint','versionId','expectedPublishedId','note','idempotencyKey'],properties:{reviewFingerprint:{type:['string','null'],pattern:'^[a-f0-9]{64}$'},versionId:{type:'string'},expectedPublishedId:{type:['string','null']},note:{type:'string'},idempotencyKey:{type:'string'}}}}},(request,reply)=>execute(()=>bundles.publish(access.caller(request)!.id,request.body.idempotencyKey,request.body.versionId,request.body.expectedPublishedId,request.body.note,access.caller(request)!.applications,request.body.reviewFingerprint),reply));
-  app.get(base+'/products',{preHandler:guard('read')},(request,reply)=>execute(async()=>({products:await Promise.all(companyApplications.filter(row=>access.caller(request)!.applications.includes(row.application)).map(async row=>({...row,...await catalog.history(row.priceProductCode)}))),permissions:access.caller(request)!.pricingPermissions,canDraftMembership:canDraftMembership(access.caller(request)!)}),reply));
+  app.get(base+'/products', {preHandler:guard('read')}, (request,reply) => execute(async () => {
+    const operator = access.caller(request)!;
+    const canDraft = canDraftMembership(operator);
+    const visible = companyApplications.filter(row => operator.applications.includes(row.application));
+    return {
+      products: await Promise.all(visible.map(async row => ({...row, ...await catalog.history(row.priceProductCode)}))),
+      permissions: operator.pricingPermissions,
+      canDraftMembership: canDraft,
+      ...(canDraft ? {membershipEditor} : {}),
+    };
+  }, reply));
   app.post(base+'/calculate',{bodyLimit:32768,preHandler:guard('read')},(request,reply)=>execute(()=>calculateCostScenario(request.body),reply));
   app.get<{Params:{productCode:string}}>(base+'/products/:productCode',{preHandler:guard('read')},(request,reply)=>execute(()=>catalog.history(request.params.productCode),reply));
   app.post<{Body:DraftPrice&{idempotencyKey:string}}>(base+'/versions',{

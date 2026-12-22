@@ -61,11 +61,23 @@ it("isolates owner reviews, prevents stale writes and keeps concurrent revisions
         continue;
       }
       const headers = await login(op);
+      const restrictedProducts = await app.inject({headers, url: '/api/v1/platform/pricing/products'});
+      expect([200,403]).toContain(restrictedProducts.statusCode);
+      expect(restrictedProducts.json<{data?:{membershipEditor?:unknown}}>().data?.membershipEditor).toBeUndefined();
       expect((await app.inject({headers, url: base})).statusCode).toBe(403);
       expect((await post(headers, "/preview", proposal)).statusCode).toBe(403);
       expect((await post(headers, "/versions", {})).statusCode).toBe(403);
     }
     const a = await login(owner), b = await login(partner);
+    for (const headers of [a,b]) {
+      const products = await app.inject({headers, url: '/api/v1/platform/pricing/products'});
+      expect(products.json<{data:{membershipEditor:unknown}}>().data.membershipEditor).toEqual({
+        defaultView: "membership", monthly: "20.00",
+        prepaid: {quarterly:"19.00", halfYear:"18.00", annual:"17.00", discountEnabled:true, commissionEnabled:false},
+        discountBps:2500, commissionBps:2500, commissionBasis:"first_paid_month",
+        personalEligibilityDefault:false, settlementReview:"manual", renewal:"manual", draftOnly:true,
+      });
+    }
     expect((await post({...a, origin:"https://another.invalid"}, "/preview", proposal)).statusCode).toBe(403);
     const review = async (input: MembershipProposal): Promise<SaveMembershipDraft> => {
       const r = await post(a, "/preview", input);

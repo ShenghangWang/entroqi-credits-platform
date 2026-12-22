@@ -12,6 +12,18 @@ import { reviewMonthlyMembership, type MonthlyMembershipReview } from "./monthly
 // Outside the app:product namespace. Generic pricing reads, publication and
 // product quotes cannot resolve this key, even if a client knows the version ID.
 export const membershipDraftKey = "company-membership-monthly";
+// Seed an empty editor only. A saved revision owns its inputs, and neither
+// this response nor a draft authorizes a sale, personal eligibility or payout.
+export const membershipEditor = {
+  defaultView: "membership",
+  monthly: "20.00",
+  prepaid: { quarterly: "19.00", halfYear: "18.00", annual: "17.00",
+    discountEnabled: true, commissionEnabled: false },
+  discountBps: 2500, commissionBps: 2500,
+  commissionBasis: "first_paid_month", personalEligibilityDefault: false,
+  settlementReview: "manual", renewal: "manual", draftOnly: true,
+} as const;
+
 const day = 86_400_000;
 const scale = 10_000n;
 

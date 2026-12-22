@@ -18,16 +18,35 @@ await mkdir('artifacts-pricing',{recursive:true});
 try{
  await app.listen({host:'127.0.0.1',port:3197});browser=await chromium.launch({headless:true,args:['--no-sandbox','--disable-gpu']});const context=await browser.newContext({viewport:{width:1440,height:1200}});
  await context.route('**/*',route=>{if(new URL(route.request().url()).origin===origin)return route.continue();externalRequests.push(route.request().url());return route.abort()});page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>errors.push(e.message));
- if(fullUI){await page.goto(origin+'/back-office/login');await page.getByLabel('账号',{exact:true}).fill(owner.id);await page.getByLabel('操作员凭证',{exact:true}).fill(owner.token);await page.getByRole('button',{name:'登录积分后台',exact:true}).click();await page.getByRole('button',{name:'定价与收费方案',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.plan-choice').length===4);assert.equal(await page.locator('.product-picker select option').count(),3);assert.equal(await page.getByLabel('授权的软件版本 / Atlas 版次',{exact:true}).count(),0)}
+ if(fullUI){await page.goto(origin+'/back-office/login');await page.getByLabel('账号',{exact:true}).fill(owner.id);await page.getByLabel('操作员凭证',{exact:true}).fill(owner.token);await page.getByRole('button',{name:'登录积分后台',exact:true}).click();await page.getByRole('button',{name:'定价与收费方案',exact:true}).click();assert.equal(await page.getByLabel('授权的软件版本 / Atlas 版次',{exact:true}).count(),0)}
  else{await page.goto(origin+'/health');await page.evaluate(async owner=>{const r=await fetch('/api/v1/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:owner.id,password:owner.token})});if(!r.ok)throw new Error('Staff login failed')},owner)}
  const call=(path,body)=>page.evaluate(async({path,body})=>{const r=await fetch('/api/v1/platform/pricing'+path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw new Error('Staff pricing API failed '+r.status+' '+await r.text());return(await r.json()).data},{path,body});
  if(fullUI){
   const openMembership=()=>page.getByRole('button',{name:'全站会员',exact:true}).click();
   const membershipPanel=page.getByRole('region',{name:'全站会员草稿'});
   const results=membershipPanel.getByRole('region',{name:'全站会员测算结果'});
-  const back=()=>page.getByRole('button',{name:'返回分应用方案'}).click();
+  const back=()=>page.getByRole('button',{name:'分应用方案',exact:true}).click();
   const saveReview=membershipPanel.getByRole('button',{name:'仅保存草稿'});
-  await openMembership();
+  const overview=membershipPanel.getByRole('region',{name:'全站会员方案概览'});
+  await overview.waitFor();
+  assert.equal(await page.locator('.plan-choice,.product-picker').count(),0);
+  assert.equal(await page.getByRole('button',{name:'全站会员',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.deepEqual(await overview.locator('article strong').allTextContents(),['月付','季付','半年付','年付']);
+  assert.deepEqual(await overview.locator('article b').allTextContents(),['¥20.00','¥19.00','¥18.00','¥17.00']);
+  assert.deepEqual(await overview.locator('article > span').allTextContents(),['一次预付 ¥20.00','一次预付 ¥57.00','一次预付 ¥108.00','一次预付 ¥204.00']);
+  assert.deepEqual(await overview.locator('article > small').allTextContents(),['优惠月 ¥15.00','优惠月 ¥14.25','优惠月 ¥13.50','优惠月 ¥12.75']);
+  assert.deepEqual(await overview.locator('.reward-rules strong').allTextContents(),['开启 · 25%','关闭 · 25%','默认关闭','人工审核']);
+  assert.doesNotMatch(await overview.innerText(),/两年付|可购买|¥49/);
+  await page.screenshot({path:'artifacts-pricing/membership-default.png'});
+  const discount=membershipPanel.getByLabel('启用邀请优惠月');
+  await discount.uncheck();
+  assert.equal(await overview.locator('article > small').count(),0);
+  await discount.check();
+  const half=membershipPanel.getByLabel('半年付月均价（元）',{exact:true});
+  await half.fill('18.01');
+  assert.match(await overview.locator('article').nth(2).innerText(),/108.06/);
+  assert.match(await overview.locator('article').nth(2).innerText(),/13.51/);
+  await half.fill('18.00');
   await membershipPanel.getByLabel('年付月均价（元）',{exact:true}).waitFor();
   assert.match(await page.locator('.pricing-page .page-head p').innerText(),/预付 1、3、6 或 12 个月，到期手动续订/);
   assert.equal(await membershipPanel.getByLabel('年付月均价（元）',{exact:true}).inputValue(),'17.00');
@@ -44,6 +63,7 @@ try{
     '1 个月 · 预付 ¥24.00','3 个月 · 预付 ¥57.00','6 个月 · 预付 ¥108.00','12 个月 · 预付 ¥204.00'
   ]);
   assert.deepEqual(await results.locator('dl').last().locator('dd').allTextContents(),['¥42.00','¥36.00','¥24.00','¥0.00']);
+  await results.locator('summary').filter({hasText:'其他测算假设'}).click();
   assert.match(await results.innerText(),/应退本金 ¥16.00.*佣金 ¥4.00/);
   assert.equal(await membershipPanel.getByRole('button',{name:/发布/}).count(),0);
   await membershipPanel.getByLabel('全站月费').fill('23.99');
@@ -83,6 +103,8 @@ try{
   assert.ok(await membershipPanel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Membership form must fit its container');
   await page.setViewportSize({width:1440,height:1200});
   await back();
+  await page.waitForFunction(()=>document.querySelectorAll('.plan-choice').length===4);
+  assert.equal(await page.locator('.product-picker select option').count(),3);
   checks.push('Owner monthly review, invalidation, saved revision, comparisons and refund');
   // Disposable credentials and registrar only. No live account or external payment.
   process.env.CREDITS_MEMBER_COMMISSION_REVIEW='fixture-only';
@@ -238,7 +260,10 @@ try{
  const commercial=new CommercialService(db),who={application:'simulation',issuer:COMPANY_ISSUER,subject},long=list.plans.find(p=>p.terms.intervalMonths===24),quote=await commercial.quote(who,'current',long.priceVersionId,randomUUID());
  await new VerifiedSettlementWriter(db,async input=>input).apply({provider:'browser-fixture',eventId:randomUUID(),paymentId:randomUUID(),quoteId:quote.quoteId,state:'paid',amountMinor:quote.amountMinor,currency:'CNY',paidAt:Date.now(),periodStart:quote.periodStart,periodEnd:quote.periodEnd});
  if(fullUI){
-  await page.reload();await page.getByRole('heading',{name:'客户订阅记录',exact:true}).waitFor();await page.getByText(/两年付 \/ ¥1499.00/).waitFor();
+  await page.reload();
+  await page.getByRole('region',{name:'全站会员方案概览'}).waitFor();
+  await page.getByRole('button',{name:'分应用方案',exact:true}).click();
+  await page.getByRole('heading',{name:'客户订阅记录',exact:true}).waitFor();await page.getByText(/两年付 \/ ¥1499.00/).waitFor();
   await pick('两年付');await page.getByRole('button',{name:'停售此周期方案',exact:true}).click();await page.getByRole('heading',{name:'确认停售方案',exact:true}).waitFor();assert.equal((await offers()).plans.length,4);
   await page.getByRole('button',{name:'取消',exact:true}).click();assert.equal((await offers()).plans.length,4);
   await page.getByRole('button',{name:'停售此周期方案',exact:true}).click();await page.getByRole('heading',{name:'确认停售方案',exact:true}).waitFor();await confirm(true);
@@ -252,7 +277,10 @@ try{
  checks.push('Confirmed withdrawal removes only the two-year plan, cancel does not apply it; real per-customer paid period/price remains unchanged and visible.');
  if(fullUI){
   await pick('两年付');assert.equal(await page.getByLabel('发布后允许购买此方案',{exact:true}).isChecked(),false);await page.getByLabel('本周期总价（人民币）',{exact:true}).fill('1599.00');await page.getByLabel('发布后允许购买此方案',{exact:true}).check();await page.getByRole('button',{name:'审核并发布价格',exact:true}).click();await page.getByRole('dialog',{name:'确认发布方案',exact:true}).waitFor();await confirm();assert.equal((await offers()).plans.find(p=>p.terms.intervalMonths===24).amountMinor,'159900');assert.equal((await call('/contracts?application=simulation')).rows[0].amountMinor,'149900');
-  await pick('月付');await page.getByLabel('本周期总价（人民币）',{exact:true}).fill('110.00');assert.equal((await offers()).plans.find(p=>p.terms.intervalMonths===1).amountMinor,'10000');await page.reload();await page.waitForFunction(()=>document.querySelector('.candidate')?.textContent.includes('100.00'));
+  await pick('月付');await page.getByLabel('本周期总价（人民币）',{exact:true}).fill('110.00');assert.equal((await offers()).plans.find(p=>p.terms.intervalMonths===1).amountMinor,'10000');await page.reload();
+  await page.getByRole('region',{name:'全站会员方案概览'}).waitFor();
+  await page.getByRole('button',{name:'分应用方案',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.candidate')?.textContent.includes('100.00'));
   const second=companyApplications[1].priceProductCode;
   const {draft:secondDraft}=await createAPI({...periods[0],price:'50.00'},second);
   const panel=page.getByRole('region',{name:'多应用组合优惠'});

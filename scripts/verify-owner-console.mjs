@@ -124,6 +124,9 @@ async function checkCompanyOwners(){
  await tab.getByRole('cell',{name:'Linked Owner',exact:true}).waitFor();
  assert.doesNotMatch(await tab.locator('body').innerText(),/创建公司所有者|新所有者邮箱|邀请临时密码/);
  await tab.goto(staff+'/back-office/pricing');
+ await tab.getByRole('region',{name:'全站会员方案概览'}).waitFor();
+ assert.equal(await tab.locator('.plan-choice').count(),0);
+ await tab.getByRole('button',{name:'分应用方案',exact:true}).click();
  await tab.getByRole('button',{name:'仅保存草稿',exact:true}).waitFor();
  await tab.getByRole('button',{name:'审核并发布价格',exact:true}).waitFor();
  await tab.locator('[aria-label="管理产品"] option').nth(2).waitFor({state:'attached'});
