@@ -12,6 +12,9 @@ export interface Cancellation {
   // cannot provide a classification or treat an acknowledgment as a waiver.
   review?: { decisionRef: string; ordinaryRateEvidence: string; timeRightExcluded: boolean; noGreaterRight: boolean };
   minimumRefundMinor?: number;
+  // A reviewer records the last eligible China calendar day from a verified
+  // holiday calendar or other applicable extension. Never supplied by a buyer.
+  extension?: { through: number; evidenceRef: string };
 }
 const day = 86_400_000;
 const localDate = (stamp: number) => Math.floor((stamp + chinaOffset) / day);
@@ -22,6 +25,12 @@ export function reviewPrepaidRefund(term: Allocation, paidAt: number, input: Can
   if (![requestedAt, terminatedAt, paidAt, serviceStoppedAt ?? terminatedAt, minimum, returnedMinor]
     .every(n => Number.isSafeInteger(n) && n >= 0) || requestedAt < paidAt || minimum > term.totalMinor ||
       !["customer", "provider", "full", "unresolved"].includes(cause)) throw new BadRequestError("Invalid refund review");
+  const guaranteedThrough = localDate(paidAt) + 7;
+  const extension = input.extension;
+  if (extension !== undefined && (!extension || !Number.isSafeInteger(extension.through) ||
+      extension.through > 8_640_000_000_000_000 || localDate(extension.through) < guaranteedThrough ||
+      typeof extension.evidenceRef !== "string" || !extension.evidenceRef.trim() || extension.evidenceRef.length > 191))
+    throw new BadRequestError("Invalid refund deadline evidence");
   const stop = Math.min(terminatedAt, serviceStoppedAt ?? terminatedAt);
   const time = reviewPrincipalRefund({ startsAt: term.start, endsAt: term.end,
     paidMinor: String(term.totalMinor), returnedMinor: String(returnedMinor) },
@@ -38,7 +47,8 @@ export function reviewPrepaidRefund(term: Allocation, paidAt: number, input: Can
   const unusedAllocatedMinor = unused("usedPaidMinor");
   const unusedTimeMinor = Number(time.targetMinor);
   const full = cause === "full" || stop <= term.start || requestedAt < term.start ||
-    (firstPurchase && localDate(requestedAt) <= localDate(paidAt) + 7);
+    (firstPurchase && localDate(requestedAt) <= guaranteedThrough) ||
+    (extension !== undefined && localDate(requestedAt) <= localDate(extension.through));
   const canReprice = cause === "customer" && serviceStoppedAt === undefined &&
     review?.timeRightExcluded === true && review.noGreaterRight === true && !!review.decisionRef.trim() && !!review.ordinaryRateEvidence.trim();
   const basis = full ? "full" : canReprice ? "reviewed_customer" : "protected";

@@ -32,6 +32,10 @@ Keep source repositories separate. Install the tested simulation classroom relea
 5. After verified login, same-origin POST `/api/billing/customer` with an empty body returns zero balance on first access. Anonymous access must fail; identity fields in a body must fail; repeated access must retain the same wallet. Stop Credits and verify local simulation/export still works. Verify port 3100 and database ports are unreachable externally.
 6. Back up MySQL separately from simulation SQLite/control files. For example use mysqldump with `--single-transaction --routines --triggers`, protected credentials and encrypted backups; rehearse a restore to an isolated database and verify mappings/balances. Do not use db:rollback: it drops tables. Application rollback must retain the additive schema and financial data.
 
+### Build tools
+
+Use the locked test runner and original console build dependencies. Check both dependency trees including development tools after any lock change. The [Vite development server advisory](https://github.com/advisories/GHSA-p4f5-76q4-ffq7) requires a patched version on each major line. Keep development servers private. Serve the compiled console through the authenticated service.
+
 ### Fresh MySQL authentication
 
 For password authentication on the isolated MySQL 8.4 network, pin the server's own public authentication key before running the first migration, service or staff check. Obtain `public_key.pem` from the trusted database host or the specific Compose service data directory through an administrator-controlled channel. Inspect the public fingerprint. Never copy the server private key. With a locally trusted public file, set `MYSQL_SERVER_PUBLIC_KEY` to the single-line public SPKI produced by `openssl pkey -pubin -in /trusted/public_key.pem -outform DER | openssl base64 -A`. Pass the same value to the private service environment and operator tools. For Compose, start MySQL first, then add this value to the private env file before starting clients. The public key authenticates the password exchange only. Keep the database private.

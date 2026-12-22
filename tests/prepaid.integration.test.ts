@@ -119,6 +119,7 @@ it("requires reviewed, versioned consent and a qualifying direct first payment i
     const paid=await pay(b.subject,12);
     type Receipt = {confirmation:{quote: Offer;proof:string}};
     expect((await restore(b.subject)).json<Receipt>().confirmation.quote).toEqual(paid);
+    expect(paid.notice.refund).toContain("first request time");
     const renewal=await pay(b.subject,1);
     await pay(c.subject,1,"excluded");
     const awards=(await db.query<{held:string;starts_ms:number}>(`select decision->>'$.heldMinor' held,starts_ms
@@ -138,6 +139,20 @@ it("requires reviewed, versioned consent and a qualifying direct first payment i
     const id=randomUUID();
     const result=await ledger.cancellation(who(b.subject),paid.id,id,cancel);
     expect(result.dueMinor).toBe(20400);
+    const partial = {...cancel,returnedMinor:2000};
+    const partialId = randomUUID();
+    const again = new PrepaidLedger(db,()=>now+86400000);
+    expect((await again.cancellation(who(b.subject),paid.id,partialId,partial)).dueMinor).toBe(18400);
+    await expect(again.cancellation(who(b.subject),paid.id,randomUUID(),cancel)).rejects.toThrow("Reconcile");
+    await expect(again.cancellation(who(b.subject),paid.id,randomUUID(),{...partial,requestedAt:now+1}))
+      .rejects.toThrow("Reconcile");
+    await expect(again.cancellation(who(b.subject),paid.id,randomUUID(),{...partial,terminatedAt:now+1}))
+      .rejects.toThrow("Reconcile");
+    await expect(again.cancellation(who(b.subject),paid.id,partialId,cancel)).rejects.toThrow("already recorded");
+    const finalReview = {...cancel,returnedMinor:20400};
+    expect((await again.cancellation(who(b.subject),paid.id,randomUUID(),finalReview)).dueMinor).toBe(0);
+    expect((await again.cancellation(who(b.subject),paid.id,partialId,partial)).dueMinor).toBe(18400);
+    expect((await db.query("select id from membership_refund_reviews where review_id=$1",[paid.id])).rows).toHaveLength(3);
     const restored = (await restore(b.subject)).json<Receipt>().confirmation;
     expect(restored.quote).toEqual(renewal);
     expect(restored.proof).toHaveLength(64);

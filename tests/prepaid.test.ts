@@ -61,3 +61,28 @@ it("keeps each percentage on regular-price used months and prorates partial serv
     expect(notice.reward).toContain("25%");
   }
 });
+
+it("applies a verified extended deadline through the last China calendar day",()=>{
+  const extension = {through:Date.parse("2027-02-09T00:00:00+08:00"),evidenceRef:"reviewed-calendar"};
+  const request = (date:string) => ({...cancel,requestedAt:Date.parse(date),review,extension});
+  const last = request("2027-02-09T23:59:59.999+08:00");
+  expect(reviewPrepaidRefund(annual,start,last).dueMinor).toBe(20400);
+  expect(reviewPrepaidRefund(annual,start,request("2027-02-10T00:00:00+08:00")).dueMinor).toBe(16400);
+  expect(reviewPrepaidRefund(annual,start,{...last,returnedMinor:3000}).dueMinor).toBe(17400);
+  expect(()=>reviewPrepaidRefund(annual,start,{...last,extension:{...extension,through:start}})).toThrow();
+  expect(()=>reviewPrepaidRefund(annual,start,{...last,extension:{...extension,evidenceRef:" "}})).toThrow();
+});
+
+it("preserves the service, cancellation and dispute information in both downloadable review languages",()=>{
+  for (const locale of ["zh","en"] as const) for (const months of durations) {
+    const term = allocateTerm(prices,months,start,windows);
+    const copy = prepaidNotice(term,{discountBps:2500,commissionBps:2500,holdDays:30},locale);
+    for (const item of Object.values(copy)) expect(item.length).toBeLessThanOrEqual(2000);
+    expect(copy.scope).toContain(locale==="zh"?"调价仅影响新订单":"only to future orders");
+    expect(copy.cash).toContain(locale==="zh"?"学生":"students");
+    for (const fragment of locale==="zh" ? ["法定休假日","首次申请时间","工作日","复核","起诉"] :
+      ["statutory holiday","first request time","working day","review it again","court"]) {
+      expect(copy.refund).toContain(fragment);
+    }
+  }
+});

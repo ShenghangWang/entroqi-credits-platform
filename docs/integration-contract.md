@@ -122,6 +122,10 @@ The private rehearsal requires `CREDITS_MEMBERSHIP_REHEARSAL=1` outside producti
 
 For an approved cancellation compare unused paid allocations, exact unused time and the regular-rate calculation with each used month's original reward rate. Use the earlier effective service stop, include stronger principal relief, subtract principal already returned and never request a shortfall. A first purchase includes a voluntary full-refund period through the seventh day after payment in China time. Hold interest, disputes, exceptions and actual money movements for separate adjudication and reconciliation. The customer cannot classify the cause or exclude time-based relief.
 
+Include how to request a refund, proposed support and delivery obligations, holiday extensions, remedies, conflict restrictions and dispute options in the same localized snapshot the customer can save. Mark service targets as rehearsal proposals. A new notice must invalidate a stale unconfirmed review. Accepted copies retain their original wording.
+
+For an independently verified extension record the final eligible China calendar day and the evidence reference. It can only extend the ordinary period. The internal review must preserve the earliest request, any earlier service stop, verified relief and cumulative confirmed returns when a case is revisited. Reject a conflicting update under the receipt lock. An identical review ID replays its original estimate. No review ID authorizes a money movement.
+
 ## Fixed monthly membership review
 
 An owner financial review can price a complete registered application set for one manually renewed calendar month. Give it one aggregate CNY scenario, a cost version and expiry, immutable terms and offer revisions and a positive cost weight for every application. Reject missing, repeated and extra applications. Pin the registered access keys and covered features from server policy. Evaluate costs and the approved contribution floor once on the actual charge. Preserve the established per-line checks for percentage bundles. A membership review must never reconstruct its price from those bundles.

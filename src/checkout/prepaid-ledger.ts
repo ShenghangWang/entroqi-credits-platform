@@ -129,6 +129,22 @@ export class PrepaidLedger {
         if (requestHash(evidence) !== requestHash(json(prior.evidence))) throw new ConflictError("Review already recorded");
         return result;
       }
+      // The receipt is already locked. Reprocess only against the complete
+      // history, including confirmed partial returns from earlier reviews.
+      const history = await c.query<{evidence:typeof evidence|string}>(`select evidence
+        from membership_refund_reviews where review_id=$1 for update`,[id]);
+      for (const record of history.rows) {
+        const {input:old,result:previous,consent} = json(record.evidence);
+        if (consent !== row.receipt_hash || input.requestedAt > old.requestedAt ||
+            input.terminatedAt > old.terminatedAt || input.returnedMinor < old.returnedMinor ||
+            (old.serviceStoppedAt !== undefined &&
+              (input.serviceStoppedAt === undefined || input.serviceStoppedAt > old.serviceStoppedAt)) ||
+            (input.minimumRefundMinor ?? 0) < (old.minimumRefundMinor ?? 0) ||
+            (input.extension?.through ?? 0) < (old.extension?.through ?? 0) ||
+            (previous.basis === "full" && result.basis !== "full") ||
+            (old.cause === "provider" && result.basis === "reviewed_customer"))
+          throw new ConflictError("Reconcile the original dates, remedies and prior returns first");
+      }
       await c.query("insert into membership_refund_reviews(id,review_id,recorded_ms,evidence) values($1,$2,$3,$4)",
         [reviewId,id,at,evidence]);
       await c.query("update membership_reviews set cancelled_ms=coalesce(cancelled_ms,$1) where id=$2",[at,id]);
