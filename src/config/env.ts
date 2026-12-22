@@ -1,4 +1,5 @@
 import path from "node:path";
+import mysqlTrust from "./mysql-trust.cjs";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 
@@ -41,6 +42,7 @@ export type AppEnv = {
     user: string;
     password: string;
     connectionLimit: number;
+    serverPublicKey?: string;
   };
   paymentCallbackSecret: string;
   payment?: {
@@ -100,6 +102,7 @@ export function loadEnv(): AppEnv {
     port: readPort(process.env.PORT),
     logLevel: process.env.LOG_LEVEL ?? "info",
     mysql: {
+      ...mysqlTrust(),
       host: process.env.MYSQL_HOST ?? "127.0.0.1",
       port: readNumber(process.env.MYSQL_PORT, 3306),
       database: process.env.MYSQL_DATABASE ?? "credits_platform",

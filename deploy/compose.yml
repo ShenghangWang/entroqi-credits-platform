@@ -6,6 +6,7 @@ services:
       HOST: 0.0.0.0
       PORT: 3000
       MYSQL_HOST: mysql
+      MYSQL_SERVER_PUBLIC_KEY: ${MYSQL_SERVER_PUBLIC_KEY:-}
       MYSQL_DATABASE: entroqi_billing
       MYSQL_USER: credits
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set a unique database password}

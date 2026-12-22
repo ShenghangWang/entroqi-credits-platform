@@ -180,6 +180,7 @@ function makeClient(connection: Pool | PoolConnection): DatabaseClient {
 
 export function createDatabase(env: AppEnv): Database {
   const pool = configureMysqlChinaTimezone(mysql.createPool({
+    ...(env.mysql.serverPublicKey ? { serverPublicKey: env.mysql.serverPublicKey } : {}),
     host: env.mysql.host,
     port: env.mysql.port,
     database: env.mysql.database,

@@ -788,6 +788,7 @@ DOWN_TABLES.unshift('membership_refund_reviews','membership_rewards','membership
 
 function mysqlConfig() {
   return {
+    ...require("../src/config/mysql-trust.cjs")(),
     host: process.env.MYSQL_HOST ?? "127.0.0.1",
     port: Number(process.env.MYSQL_PORT ?? 3306),
     user: process.env.MYSQL_USER ?? "credits",
