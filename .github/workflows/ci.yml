@@ -61,6 +61,15 @@ jobs:
             console-production-dependency-audit.json
           retention-days: 7
           if-no-files-found: error
+      - name: Pin the disposable MySQL service public key
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          docker cp "$MYSQL_CONTAINER:/var/lib/mysql/public_key.pem" "$RUNNER_TEMP/mysql-public.pem"
+          pin=$(openssl pkey -pubin -in "$RUNNER_TEMP/mysql-public.pem" -outform DER | openssl base64 -A)
+          test -n "$pin"
+          echo "MYSQL_SERVER_PUBLIC_KEY=$pin" >> "$GITHUB_ENV"
       - run: npm run typecheck && npm run lint && npm test && npm run build
       - run: npm run db:migrate
       - run: npm run db:migrate

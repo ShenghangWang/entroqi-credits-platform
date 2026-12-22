@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { loadEnv } from '../src/config/env.js';
 import { createDatabase } from '../src/db/pool.js';
 import { buildPrivateApp } from '../src/private-api.js';
+import { COMPANY_ISSUER } from '../src/company/registry.js';
 import { registerIdentityNamespaces } from '../src/customer/identity-namespaces.js';
 it('concurrent provisioning gives one zero wallet; issuer namespaces remain separate', async () => {
   const db = createDatabase(loadEnv());
@@ -29,7 +30,7 @@ it('concurrent provisioning gives one zero wallet; issuer namespaces remain sepa
 });
 
 it('one company subject provisions one shared wallet concurrently across three applications; unlink and global closure are separate', async () => {
-  const db = createDatabase(loadEnv()), issuer = 'company-' + randomUUID(), subject = randomUUID();
+  const db = createDatabase(loadEnv()), issuer = COMPANY_ISSUER, subject = randomUUID();
   const credentials = ['simulation', 'atlas-simulation', 'atlas-modern-ai'].map((application, i) => ({
     token: String(i + 1).repeat(43), application, issuer, identityMode: 'company' as const, onboarding: 'self_service' as const,
     permissions: ['provision', 'balance', 'unlink'] as ('provision' | 'balance' | 'unlink')[]

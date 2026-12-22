@@ -1,6 +1,12 @@
+import {createMappedWallet} from './customer/create-wallet.js';
+import {registerMeter} from './referrals/meter.js';
+import { registerReferrals } from './referrals/routes.js';
+import { COMPANY_ISSUER } from './company/registry.js';
 import {registerBundleRoutes} from './pricing/bundle-routes.js';
 import { registerPricingRoutes, type PricingOperator } from "./pricing/routes.js";
 import { registerCompanyRoutes, type PlatformOperator } from './company/routes.js';
+import { PrepaidLedger } from './checkout/prepaid-ledger.js';
+import { registerPrepaidReview } from './checkout/prepaid-route.js';
 import { registerCommercialRoutes } from './pricing/commercial-routes.js';
 import { closeCustomer } from "./customer/close-customer.js";
 import { ConflictError } from "./domain/errors.js";
@@ -16,7 +22,7 @@ export type ServiceCredential = {
   token: string; application: string; issuer: string;
   onboarding: "self_service" | "managed";
   identityMode?: 'isolated' | 'company';
-  permissions: ("provision" | "balance" | "close" | "unlink" | "catalog" | "commercial" | "bundles" | "checkout")[];
+  permissions: ("provision" | "balance" | "close" | "unlink" | "catalog" | "commercial" | "bundles" | "checkout" | "referrals" | "usage")[];
 };
 export function parseCredentials(raw: string): ServiceCredential[] {
   let values: unknown;
@@ -31,10 +37,13 @@ export function parseCredentials(raw: string): ServiceCredential[] {
         typeof c.issuer !== "string" || !/^[A-Za-z0-9:/._-]{1,100}$/.test(c.issuer) ||
         !["self_service", "managed"].includes(c.onboarding) || !Array.isArray(c.permissions) ||
         ![undefined, 'isolated', 'company'].includes(c.identityMode) ||
-        !c.permissions.length || c.permissions.some(p => !["provision", "balance", "close", "unlink", "catalog", "commercial", "bundles", "checkout"].includes(p))) throw new Error("Invalid service credential");
+        !c.permissions.length || c.permissions.some(p => !["provision", "balance", "close", "unlink", "catalog", "commercial", "bundles", "checkout", "referrals","usage"].includes(p))) throw new Error("Invalid service credential");
+    if(c.permissions.includes('usage')&&(c.permissions.length!==1||c.identityMode!=='company'||c.issuer!==COMPANY_ISSUER||!companyApplications.some(a=>a.application===c.application)))throw new Error('Meter credentials must be separate and scoped');
+    if (c.permissions.includes('referrals') && (c.identityMode!=='company'||c.application!=='company-identity'||c.issuer!==COMPANY_ISSUER||c.permissions.length!==1))
+      throw new Error('A separate company referral credential is required');
     if (c.identityMode === 'company' && (c.onboarding !== 'self_service' ||
         c.permissions.includes('close') && c.application !== 'company-identity' ||
-        c.application === 'company-identity' && c.permissions.some(p => p !== 'close'))) throw new Error('Company closure belongs to the identity authority');
+        c.application === 'company-identity' && c.permissions.some(p => p !== 'close' && p !== 'referrals'))) throw new Error('Company closure belongs to the identity authority');
     if (c.identityMode !== 'company' && (c.permissions.includes('unlink') || c.permissions.includes('commercial') || c.permissions.includes('bundles') || c.application === 'company-identity')) throw new Error('Company permission requires company identity mode');
     if (c.permissions.includes('checkout') && (c.identityMode !== 'company' ||
         !companyApplications.some(application => application.application === c.application))) throw new Error('Checkout requires a registered company app');
@@ -53,9 +62,14 @@ export function parseCredentials(raw: string): ServiceCredential[] {
 }
 const digest = (value: string) => createHash("sha256").update(value).digest();
 export async function buildPrivateApp(db: Database, supplied: ServiceCredential[], pricingOperators: PricingOperator[] = [], platformOperators: PlatformOperator[] = [], platformOperatorFile?: string, checkout?: AlipayOrders) {
+  if (process.env.CREDITS_STAFF_TOTP_KEY_FILE && pricingOperators.length) throw new Error('Disable legacy pricing bearer credentials when requiring staff TOTP');
+  const rehearsal = process.env.CREDITS_MEMBERSHIP_REHEARSAL === '1';
+  if (rehearsal && (checkout || process.env.NODE_ENV === 'production')) throw new Error('Membership rehearsal requires isolation');
   const credentials = parseCredentials(JSON.stringify(supplied)).map(c => ({ ...c, hash: digest(c.token) }));
   if (credentials.some(c => c.identityMode === 'company')) await registerIdentityNamespaces(db, credentials);
   const app = Fastify({ logger: false, bodyLimit: 4096, requestTimeout: 10_000, ajv: { customOptions: { removeAdditional: false } } });
+  registerMeter(app,db,credentials.filter(c=>c.permissions.includes('usage')));
+  registerReferrals(app, db, credentials.filter(c=>c.permissions.includes('referrals')).map(c=>c.hash),rehearsal);
   app.get("/health", () => ({ status: "ok" }));
   app.get("/health/db", async (_req, reply) => {
     try { await db.query("select 1"); return { status: "ok" }; }
@@ -77,7 +91,7 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
     // A managed caller must be an authorized product backend, after its staff authorization.
     // No browser-supplied role, application, wallet ID, balance or registration policy is accepted.
     try {
-      if (action === "close") { const result = await closeCustomer(db, caller.issuer, subject, caller.identityMode === 'company'); return caller.identityMode === 'company' ? { ...result, issuer: caller.issuer, application: caller.application } : result; }
+      if (action === "close") { const result = await closeCustomer(db, caller.issuer, subject, caller.identityMode === 'company', rehearsal); return caller.identityMode === 'company' ? { ...result, issuer: caller.issuer, application: caller.application } : result; }
       if (action === 'unlink') return await unlinkCompanyApplication(db, caller.issuer, subject, caller.application);
       const result = await db.withTransaction(async client => {
         if (action === "provision") {
@@ -89,13 +103,7 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
         const row = mapping.rows[0];
         if (!row) return null;
         if (row.user_id === null && action === "provision") {
-          const user = await client.query("insert into users (status) values ('active')");
-          if (!user.insertId) throw new Error("Missing user ID");
-          const wallet = await client.query("insert into credit_accounts (user_id, account_scope) values ($1, 'personal')", [user.insertId]);
-          if (!wallet.insertId) throw new Error("Missing account ID");
-          await client.query("update customer_external_identities set user_id = $1, account_id = $2 where issuer = $3 and subject = $4",
-            [user.insertId, wallet.insertId, caller.issuer, subject]);
-          row.user_id = user.insertId; row.account_id = wallet.insertId;
+          Object.assign(row,await createMappedWallet(client,caller.issuer,subject));
         }
         if (!row.account_id) return null;
         if (caller.identityMode === 'company' && action === 'balance') {
@@ -119,8 +127,9 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
     }
   });
   registerPricingRoutes(app, db, pricingOperators, credentials);
-  registerCommercialRoutes(app,db,credentials);
-  registerBundleRoutes(app,db,credentials);
+  if (rehearsal) registerPrepaidReview(app,db,credentials);
+  registerCommercialRoutes(app,db,credentials,checkout?.restriction,rehearsal ? new PrepaidLedger(db) : undefined);
+  registerBundleRoutes(app,db,credentials,rehearsal || !!checkout?.restriction);
   if (checkout) registerAlipayOrderRoute(app, checkout, credentials);
   await registerCompanyRoutes(app, db, credentials, platformOperators, platformOperatorFile, pricingOperators.map(item => item.token));
   await app.ready();
