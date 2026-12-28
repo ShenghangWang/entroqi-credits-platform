@@ -1,3 +1,5 @@
+import { attachFunding, fundingFor } from "./membership-funding.js";
+import { publishedMembership } from "../pricing/membership-publication.js";
 import { randomUUID } from "node:crypto";
 import type { Database, DatabaseClient } from "../db/pool.js";
 import { BadRequestError, ConflictError } from "../domain/errors.js";
@@ -20,12 +22,16 @@ type Stored = { subject: string; snapshot: Offer | string; digest: string; accep
 
 const stale = () => new ConflictError("Review the current price, dates and terms again");
 
-async function draft(c: DatabaseClient, now: number) {
+async function draft(c: DatabaseClient) {
   const row = (await c.query<Version>(`select v.id,v.payload from pricing_products p
     join pricing_versions v on v.product_code=p.product_code and v.revision=p.revision
     where p.product_code=$1 and p.published_price_id is null for share`, [membershipDraftKey])).rows[0];
   if (!row) throw stale();
-  const {review} = json(row.payload);
+  return {review:json(row.payload).review,versionId:row.id,sequence:undefined};
+}
+
+async function catalog(c: DatabaseClient, now: number, published:boolean) {
+  const {review,versionId,sequence} = published ? await publishedMembership(c,now) : await draft(c);
   const {proposal, fingerprint} = review;
   if (!proposal.prepaid || proposal.validUntil <= now || fingerprint !== previewMembership(proposal, now).fingerprint)
     throw stale();
@@ -35,7 +41,7 @@ async function draft(c: DatabaseClient, now: number) {
     commissionBps: proposal.prepaid.commissionEnabled ? proposal.comparison.commissionBps : 0,
     holdDays: (await safetyPeriod(c,now)).days,
   };
-  return { rates, policy, versionId: row.id, fingerprint, validUntil: proposal.validUntil,
+  return { rates, policy, versionId, review, sequence, validUntil: proposal.validUntil,
     termsVersion: proposal.termsVersion, applications: review.snapshot.lines.map(l => l.application) };
 }
 
@@ -49,9 +55,9 @@ export async function paidCoverage(c: DatabaseClient, subject: string, now: numb
 }
 
 async function offer(c: DatabaseClient, who: CommercialPrincipal, choice: ReviewChoice, now: number,
-  id: string, checkAt: number) {
+  id: string, checkAt: number, published:boolean) {
   const { subject } = who;
-  const current = await draft(c,checkAt);
+  const current = await catalog(c,checkAt,published);
   const legacy = await c.query(`select t.grant_id from commercial_subscription_terms t join commercial_grants g
     on g.id=t.grant_id where t.issuer=$1 and t.subject=$2 and g.status='active' and t.period_end>$3 limit 1 for share`,
     [who.issuer, subject, now]);
@@ -65,17 +71,27 @@ async function offer(c: DatabaseClient, who: CommercialPrincipal, choice: Review
     where payee=$1 and reversed_ms is null and used_by is null and ends_ms>$2 order by starts_ms limit 13 for update`,
     [subject,now])).rows.map(row => json(row.decision).window!);
   const term = allocateTerm(current.rates, choice.months, now, windows, coverage);
-  const { policy, applications, versionId, termsVersion, fingerprint } = current;
+  const {policy,applications,versionId,termsVersion,review,sequence} = current;
+  if (published) {
+    const overlap = await c.query(`select id from benefit_terms where subject=$1 and revoked=0
+      and starts<$2 and ends>$3 limit 1 for share`,[subject,term.end,term.start]);
+    if (overlap.rows.length) throw new ConflictError("Review existing coverage before buying");
+  }
+  const funding = sequence===undefined ? null : await fundingFor(c,review,sequence,term,firstPurchase);
+  // Keep the strict browser contract. The fingerprint binds internal costs,
+  // publication sequence, policy revisions and all monthly product allocations.
+  const fingerprint = funding ? requestHash(funding) : review.fingerprint;
   const prices = durations.map(months => ({months, unitMinor: current.rates[months], totalMinor: current.rates[months]*months}));
   // Never disclose another member's identifier. Random reward IDs identify
   // reservations for the server. Confirmation re-checks the same allocation.
   const expiresAt = Math.min(current.validUntil, now + 15 * 60000,
     ...windows.filter(w => term.lines.some(l => l.reward === w.id)).map(w => w.end));
-  return { id, offeredAt: now, expiresAt, locale: choice.locale, currency: "CNY" as const,
+  const quote = { id, offeredAt: now, expiresAt, locale: choice.locale, currency: "CNY" as const,
     versionId, termsVersion, fingerprint, applications, prices, policy, term,
     firstPurchase, notice: prepaidNotice(term, policy, choice.locale, firstPurchase), checkoutAvailable: false as const };
+  return {quote,funding};
 }
-export type Offer = Awaited<ReturnType<typeof offer>>;
+export type Offer = Awaited<ReturnType<typeof offer>>['quote'];
 const binding = ({subject, issuer, application}: CommercialPrincipal) => ({subject, issuer, application});
 
 export async function lockedReview(c: DatabaseClient, who: CommercialPrincipal, id: string) {
@@ -93,9 +109,13 @@ export async function lockedReview(c: DatabaseClient, who: CommercialPrincipal, 
 
 // A customer sees totals and timing only. Neither the buyer list nor the
 // internal approval decision belongs in the profile response.
-export async function membershipBenefits(db: Database, subject: string, now: number) {
+export async function membershipBenefits(db: Database, subject: string, now: number, published=false) {
   return policyWrite(db, async c => {
-    const {policy} = await draft(c,now);
+    // Withdrawal stops new offers. Keep the customer's existing reward history visible.
+    const {policy} = await catalog(c,now,published).catch(async error=>{
+      if (!published || !(error instanceof ConflictError)) throw error;
+      return {policy:{discountBps:0,commissionBps:0,holdDays:(await safetyPeriod(c,now)).days}};
+    });
     const member = await eligibility(c,subject);
     const rows = (await c.query<{decision:Decision|string;used_by:string|null}>(`select decision,used_by
       from membership_rewards where payee=$1 and reversed_ms is null order by starts_ms`,[subject])).rows;
@@ -123,7 +143,7 @@ export async function membershipBenefits(db: Database, subject: string, now: num
 }
 
 export class PrepaidReviews {
-  constructor(private db: Database, private now = Date.now) {}
+  constructor(private db: Database, private now = Date.now, private published=false) {}
 
   // A refreshed browser may recover its last acknowledgment without accepting
   // another offer, even after the pricing evidence or the previous quote expired.
@@ -146,10 +166,11 @@ export class PrepaidReviews {
       const now = this.now();
       if (input.action === "review") {
         if (!["zh","en"].includes(input.locale)) throw new BadRequestError("Invalid locale");
-        const quote = await offer(c,who,input,now,randomUUID(),now);
+        const {quote,funding} = await offer(c,who,input,now,randomUUID(),now,this.published);
         const digest = requestHash({identity: binding(who), quote});
         await c.query(`insert into membership_reviews(id,subject,snapshot,digest,expires_ms,starts_ms,ends_ms)
           values($1,$2,$3,$4,$5,$6,$7)`,[quote.id,who.subject,quote,digest,quote.expiresAt,quote.term.start,quote.term.end]);
+        if (funding) await attachFunding(c,quote,funding);
         return { quote, digest, acceptedAt: null, proof: null };
       }
       if (input.action !== "confirm" || input.agreed !== true) throw new BadRequestError("Explicit agreement required");
@@ -162,8 +183,8 @@ export class PrepaidReviews {
         and payment_ref is null and expires_ms>$2 limit 1 for update`,[who.subject, now]);
       if (pending.rows.length) throw stale();
       const verified = await offer(c,who,{ action:"review", months:quote.term.months, locale:quote.locale },
-        quote.offeredAt, quote.id, now);
-      if (requestHash(verified) !== requestHash(quote)) throw stale();
+        quote.offeredAt, quote.id, now,this.published);
+      if (requestHash(verified.quote) !== requestHash(quote)) throw stale();
       const proof = requestHash({digest, acceptedAt: now, agreed: true, button: quote.notice.button});
       await c.query("update membership_reviews set accepted_ms=$1,receipt_hash=$2 where id=$3",[now,proof,input.id]);
       return { quote, digest, acceptedAt: now, proof };

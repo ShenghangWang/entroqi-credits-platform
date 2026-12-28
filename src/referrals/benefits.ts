@@ -89,7 +89,10 @@ export class Benefits {
           join commercial_grants g on g.id=s.grant_id where s.application=$1 and s.issuer=$2 and s.subject=$3
           and g.status='active' and s.period_end>$4 order by s.period_end desc limit 1 for share`,[application,COMPANY_ISSUER,subject,now])).rows[0];
         const gift=await giftTerm(c,subject,application,now);
-        const start=Math.max(now,Number(paid?.period_end??0),gift?.periodEnd??0);
+        const funded=(await c.query<{ends:number}>(`select ends from benefit_terms
+          where subject=$1 and application=$2 and kind='paid' and revoked=0 and ends>$3
+          order by ends desc limit 1 for share`,[subject,application,now])).rows[0];
+        const start=Math.max(now,Number(paid?.period_end??0),Number(funded?.ends??0),gift?.periodEnd??0);
         const anchor=gift?.periodEnd===start?gift.anchor:paid&&Number(paid.period_end)===start?Number(paid.calendar_anchor_day):new Date(start).getUTCDate();
         let end=start;
         for(let i=0;i<input.months;i++)end=calendarPeriodEnd(end,1,anchor);
@@ -126,6 +129,9 @@ export class Benefits {
 // Immutable paid term. A credit budgets at most one fen and cannot be cashed out.
 // Freeze the append-only revision while the quote transaction holds its shared lock.
 // Two decisions may have the same millisecond timestamp, even in commit order.
+export function usageBudget(c:DatabaseClient, application:string) {
+  return control(c,policy(application),defaults);
+}
 export async function usagePolicyRevision(c:DatabaseClient,application:string){
   return (await control(c,policy(application),defaults)).revision;
 }

@@ -6,8 +6,8 @@ import { DomainError } from "../domain/errors.js";
 import type { ServiceCredential } from "../private-api.js";
 import { PrepaidReviews, type Consent, type ReviewChoice } from "./prepaid-reviews.js";
 
-export function registerPrepaidReview(app: FastifyInstance, db: Database, clients: (ServiceCredential & {hash:Buffer})[]) {
-  const service = new PrepaidReviews(db);
+export function registerPrepaidReview(app: FastifyInstance, db: Database, clients: (ServiceCredential & {hash:Buffer})[], published=false) {
+  const service = new PrepaidReviews(db,Date.now,published);
   app.post<{Body: (ReviewChoice | Consent | {action:"last_confirmation"}) & {subject:string}}>("/v1/membership-review", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const auth = request.headers.authorization;

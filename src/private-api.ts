@@ -63,13 +63,18 @@ export function parseCredentials(raw: string): ServiceCredential[] {
 const digest = (value: string) => createHash("sha256").update(value).digest();
 export async function buildPrivateApp(db: Database, supplied: ServiceCredential[], pricingOperators: PricingOperator[] = [], platformOperators: PlatformOperator[] = [], platformOperatorFile?: string, checkout?: AlipayOrders) {
   if (process.env.CREDITS_STAFF_TOTP_KEY_FILE && pricingOperators.length) throw new Error('Disable legacy pricing bearer credentials when requiring staff TOTP');
+  const mode = process.env.CREDITS_MEMBERSHIP_CATALOG;
+  if (mode !== undefined && mode !== 'published') throw new Error('Unexpected membership catalog mode');
+  const published = mode === 'published';
   const rehearsal = process.env.CREDITS_MEMBERSHIP_REHEARSAL === '1';
+  const membership = published || rehearsal;
+  if (published && (rehearsal || checkout)) throw new Error('Published reviews require a separate non-payment server');
   if (rehearsal && (checkout || process.env.NODE_ENV === 'production')) throw new Error('Membership rehearsal requires isolation');
   const credentials = parseCredentials(JSON.stringify(supplied)).map(c => ({ ...c, hash: digest(c.token) }));
   if (credentials.some(c => c.identityMode === 'company')) await registerIdentityNamespaces(db, credentials);
   const app = Fastify({ logger: false, bodyLimit: 4096, requestTimeout: 10_000, ajv: { customOptions: { removeAdditional: false } } });
   registerMeter(app,db,credentials.filter(c=>c.permissions.includes('usage')));
-  registerReferrals(app, db, credentials.filter(c=>c.permissions.includes('referrals')).map(c=>c.hash),rehearsal);
+  registerReferrals(app, db, credentials.filter(c=>c.permissions.includes('referrals')).map(c=>c.hash),membership,published);
   app.get("/health", () => ({ status: "ok" }));
   app.get("/health/db", async (_req, reply) => {
     try { await db.query("select 1"); return { status: "ok" }; }
@@ -91,7 +96,7 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
     // A managed caller must be an authorized product backend, after its staff authorization.
     // No browser-supplied role, application, wallet ID, balance or registration policy is accepted.
     try {
-      if (action === "close") { const result = await closeCustomer(db, caller.issuer, subject, caller.identityMode === 'company', rehearsal); return caller.identityMode === 'company' ? { ...result, issuer: caller.issuer, application: caller.application } : result; }
+      if (action === "close") { const result = await closeCustomer(db, caller.issuer, subject, caller.identityMode === 'company', membership); return caller.identityMode === 'company' ? { ...result, issuer: caller.issuer, application: caller.application } : result; }
       if (action === 'unlink') return await unlinkCompanyApplication(db, caller.issuer, subject, caller.application);
       const result = await db.withTransaction(async client => {
         if (action === "provision") {
@@ -126,10 +131,10 @@ export async function buildPrivateApp(db: Database, supplied: ServiceCredential[
       return reply.code(503).send({ error: "billing_unavailable" });
     }
   });
-  registerPricingRoutes(app, db, pricingOperators, credentials);
-  if (rehearsal) registerPrepaidReview(app,db,credentials);
-  registerCommercialRoutes(app,db,credentials,checkout?.restriction,rehearsal ? new PrepaidLedger(db) : undefined);
-  registerBundleRoutes(app,db,credentials,rehearsal || !!checkout?.restriction);
+  registerPricingRoutes(app, db, pricingOperators, credentials, membership);
+  if (membership) registerPrepaidReview(app,db,credentials,published);
+  registerCommercialRoutes(app,db,credentials,checkout?.restriction,membership ? new PrepaidLedger(db) : undefined);
+  registerBundleRoutes(app,db,credentials,membership || !!checkout?.restriction);
   if (checkout) registerAlipayOrderRoute(app, checkout, credentials);
   await registerCompanyRoutes(app, db, credentials, platformOperators, platformOperatorFile, pricingOperators.map(item => item.token));
   await app.ready();

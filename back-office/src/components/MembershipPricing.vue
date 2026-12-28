@@ -41,6 +41,39 @@ type Review = {
 }
 type Revision = { versionId:string; revision:number; actor:string; review:Review }
 const props=defineProps<{products:Product[]; policy:MembershipEditor}>()
+type Summary = {
+  versionId:string; revision:number; termsVersion:string; fingerprint:string; discountBps:number
+  totals:{months:number;totalMinor:string}[]; blocked:string|null; validUntil:number
+}
+type Receipt = {id:string; customerId:string; termsVersion:string; amountMinor:string; months:string;
+  starts:number; ends:number; paidAt:number; cancelledAt:number|null; refundReview:number}
+type History = {available:boolean; page:number; total:number; asOf:number; rows:Receipt[]}
+const receipts=ref<History>()
+const chinaTime=(value:number)=>new Date(Number(value)).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})
+function loadReceipts(page=1){
+  return run(async()=>{
+    const result=await request.get<{data:History}>(endpoint+'/receipts',{params:{page}})
+    receipts.value=result.data
+  })
+}
+type Publication = {schemaReady:boolean; sequence:number; active:Summary|null; candidate:Summary|null; canPublish:boolean}
+const publication=ref<Publication>()
+const decision=ref<'publish'|'withdraw'>()
+const reason=ref(''), confirmed=ref(false)
+const candidate=computed(()=>publication.value?.candidate)
+const current=computed(()=>publication.value?.active)
+const exactCandidate=computed(()=>!!candidate.value && candidate.value.versionId===versions.value[0]?.versionId &&
+  candidate.value.fingerprint===versions.value[0]?.review.fingerprint)
+const target=computed(()=>decision.value==='publish'?candidate.value:current.value)
+function dismiss(){
+  decision.value=undefined
+  reason.value=''
+  confirmed.value=false
+}
+function reviewDecision(kind:'publish'|'withdraw'){
+  dismiss()
+  decision.value=kind
+}
 const endpoint='/platform/pricing/membership'
 const nameOf=(code:string)=>props.products.find(p=>p.application===code)?.name ?? code
 const expense = ():Expense => ({label:'共享基础设施',category:'infrastructure',quantity:'1',unitSize:'1',unitRate:'0',currency:'CNY',fxToCny:'1'})
@@ -116,7 +149,7 @@ const reserveFields=[
   ['paymentFeeBps','支付费率'],['taxReserveBps','税费预留'],['refundReserveBps','退款预留'],['targetMarginBps','目标贡献率'],
 ] as const
 let key=''
-function invalidate(){preview.value=undefined;key='';message.value='';error.value=''}
+function invalidate(){dismiss();preview.value=undefined;key='';message.value='';error.value=''}
 watch([form,rates],invalidate, {deep:true,flush:'sync'})
 async function run(operation:()=>Promise<void>){
   if(busy.value) return
@@ -141,12 +174,38 @@ function openLatest(){
   ready.value=true
   preview.value=latest?.review.schedule ? latest.review : undefined
 }
+async function load(){
+  dismiss()
+  publication.value=undefined
+  receipts.value=undefined
+  const [history,status]=await Promise.all([
+    request.get<{data:Revision[]}>(endpoint),
+    request.get<{data:Publication}>(endpoint+'/publication'),
+  ])
+  versions.value=history.data
+  publication.value=status.data
+  openLatest()
+}
 function refresh(){
   if (!mayLeave()) return
+  return run(load)
+}
+function confirmDecision(){
+  const selected=target.value
+  const status=publication.value
+  const kind=decision.value
+  if (!selected || !kind || !status?.canPublish || !confirmed.value || dirty.value ||
+    reason.value.trim().length<5 || (kind==='publish' && (!exactCandidate.value || selected.blocked))) return
   return run(async()=>{
-    const result=await request.get<{data:Revision[]}>(endpoint)
-    versions.value=result.data
-    openLatest()
+    const input={
+      decision:kind, versionId:selected.versionId, fingerprint:selected.fingerprint, expectedSequence:status.sequence,
+      confirmed:true, reason:reason.value.trim(), idempotencyKey:crypto.randomUUID(),
+    }
+    dismiss()
+    publication.value=undefined
+    await request.post(endpoint+'/publication',input)
+    await load()
+    message.value=(kind==='publish'?'已发布':'已撤回')+'全站会员修订 '+selected.revision+'。已付款的服务期不变。'
   })
 }
 function calculate(){
@@ -164,10 +223,8 @@ function save(){
       proposal:review.proposal,fingerprint:review.fingerprint,idempotencyKey:key,
     })
     // Reload the authoritative history, including edits another owner made after our save.
-    const result=await request.get<{data:Revision[]}>(endpoint)
-    versions.value=result.data
-    openLatest()
-    message.value='已保存修订 '+data.revision+'。当前显示最新草稿，尚未发布。'
+    await load()
+    message.value='已保存修订 '+data.revision+'。保存不改变当前发布版本。'
   })
 }
 onMounted(refresh)
@@ -183,10 +240,44 @@ onMounted(refresh)
     </div>
     <p v-if="error" role="alert" class="warn">{{ error }}</p>
     <p v-if="message" role="status" class="good">{{ message }}</p>
+    <section v-if="publication" aria-label="全站会员发布状态" class="publication">
+      <div class="row">
+        <h4>{{ current ? '已发布 · 修订 '+current.revision : '全站会员尚未发布' }}</h4>
+        <div v-if="publication.canPublish && !decision" class="row">
+          <button v-if="current" type="button" :disabled="busy || dirty" @click="reviewDecision('withdraw')">审核撤回</button>
+          <button v-if="candidate && candidate.versionId!==current?.versionId" type="button" class="primary"
+            :disabled="busy || dirty || !publication.schemaReady || !exactCandidate || !!candidate.blocked" @click="reviewDecision('publish')">审核发布</button>
+        </div>
+      </div>
+      <p v-if="current" class="row">
+        <span v-for="item in current.totals" :key="item.months">{{ item.months }} 个月 {{ money(item.totalMinor) }}</span>
+      </p>
+      <p v-if="current?.blocked" class="warn">暂停新报价 · {{ current.blocked }}</p>
+      <p v-if="candidate && !exactCandidate" class="warn">方案已更新，请重新载入。</p>
+      <p v-else-if="candidate?.blocked && candidate.versionId!==current?.versionId" class="warn">草稿暂不可发布 · {{ candidate.blocked }}</p>
+      <p v-if="!publication.schemaReady" class="warn">全站会员账务数据表尚未就绪。仅可查看或编辑草稿。</p>
+      <p v-if="!publication.canPublish">当前仅可测算和保存草稿。发布权限未开启。</p>
+      <p>发布只更新新报价的价格依据。开放购买需另行批准。</p>
+      <form v-if="decision && target" @submit.prevent="confirmDecision">
+        <fieldset :disabled="busy">
+          <legend>{{ decision==='publish'?'发布':'撤回' }}修订 {{ target.revision }} · 条款 {{ target.termsVersion }}</legend>
+          <p class="row">
+            <strong v-for="item in target.totals" :key="item.months">{{ item.months }} 个月 {{ money(item.totalMinor) }}</strong>
+          </p>
+          <p>邀请优惠 {{ target.discountBps/100 }}% · 现金佣金关闭 · 手动续订</p>
+          <p>成本依据有效至 {{ new Date(target.validUntil).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}) }}（北京时间）</p>
+          <label>操作原因<input v-model.trim="reason" required minlength="5" maxlength="300" /></label>
+          <label class="decision"><input v-model="confirmed" type="checkbox" required />我已核对四档价格、条款及成本。此操作会使未确认的旧报价失效，已付权益保留。</label>
+          <div class="row"><button type="button" @click="dismiss">取消</button>
+            <button class="primary" type="submit" :disabled="!confirmed || reason.length<5 || dirty">{{ decision==='publish'?'确认发布全站会员':'确认撤回全站会员' }}</button>
+          </div>
+        </fieldset>
+      </form>
+    </section>
     <section v-if="ready" class="overview" aria-label="全站会员方案概览">
       <div class="overview-top">
         <strong>全部应用 · {{ products.length }} 款</strong>
-        <span class="draft">{{ dirty ? '未保存' : versions.length ? '已保存草稿' : '默认方案' }} · 未发布</span>
+        <span class="draft">{{ dirty ? '未保存' : current && exactCandidate && current.versionId===candidate?.versionId ? '当前发布版本' : versions.length ? '已保存草稿' : '默认方案 · 未发布' }}</span>
       </div>
       <div class="terms">
         <article v-for="item in cards" :key="item.months" class="term">
@@ -203,6 +294,28 @@ onMounted(refresh)
         <div>佣金结算 <strong>人工审核</strong></div>
       </div>
       <p class="explain">仅限直接邀请的首次付款。佣金按首月实付金额计算，续订不计佣。每人奖励一个优惠月，已预付的服务期结束后连续计时，停订不顺延。</p>
+    </section>
+    <section v-if="publication?.schemaReady" aria-label="全站会员订阅记录">
+      <div class="row"><h4>客户订阅记录 · 全站会员</h4>
+        <button type="button" :disabled="busy" @click="loadReceipts()">{{ receipts?'刷新订单':'查看已付款订单' }}</button>
+      </div>
+      <p v-if="receipts && !receipts.available">订单暂不可用，请核对账务数据表。</p>
+      <template v-else-if="receipts">
+        <p>共 {{ receipts.total }} 笔 · 按整笔实付计一次。时间为北京时间，退款复核不代表已退款。</p>
+        <details v-for="r in receipts.rows" :key="r.id">
+          <summary>客户 #{{ r.customerId }} · {{ r.months }} 个月 · {{ money(r.amountMinor) }} ·
+            {{ r.cancelledAt ? '已停服' : r.starts>receipts.asOf ? '待生效' : r.ends>receipts.asOf ? '有效' : '已到期' }}
+            {{ r.refundReview ? ' · 有退款复核记录' : '' }}</summary>
+          <p>订单 {{ r.id }} · 条款 {{ r.termsVersion }}</p>
+          <p>付款 {{ chinaTime(r.paidAt) }} · 服务期 {{ chinaTime(r.starts) }} 至 {{ chinaTime(r.ends) }}</p>
+          <p v-if="r.cancelledAt">停服 {{ chinaTime(r.cancelledAt) }}</p>
+        </details>
+        <div v-if="receipts.total>20" class="row">
+          <button type="button" :disabled="busy || receipts.page===1" @click="loadReceipts(receipts.page-1)">上一页</button>
+          <span>第 {{ receipts.page }} 页</span>
+          <button type="button" :disabled="busy || receipts.page*20>=receipts.total" @click="loadReceipts(receipts.page+1)">下一页</button>
+        </div>
+      </template>
     </section>
     <form v-if="ready" @submit.prevent="calculate">
       <fieldset :disabled="busy">
@@ -303,6 +416,9 @@ onMounted(refresh)
 </template>
 
 <style scoped>
+.publication,.publication fieldset{display:grid;gap:12px}
+.publication .decision{display:flex;align-items:center;line-height:1.6}
+.publication .decision input{width:18px;min-height:18px;flex:none}
 .membership{display:grid;gap:18px;min-width:0;color:#182840;font-size:14px}
 .membership>section,.membership>div,fieldset{margin:0;min-width:0;border:1px solid #dce4f1;border-radius:16px;background:white;padding:clamp(14px,2.1vw,26px)}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}

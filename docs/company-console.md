@@ -20,7 +20,11 @@ Open **定价与收费方案** as an owner with every application in scope and b
 2. Under **邀请奖励与退款模拟**, review **启用邀请优惠月** and **允许已审核的邀请人获得首月佣金** separately. Set **邀请人减免比例（%）** and **首笔实付首月佣金（%）**. Discount windows always run consecutively after prepaid coverage, including during a lapse. Commission defaults off and requires separate eligibility. **测算方案** shows the combined cost of a discounted buyer, a future discount and eligible commission for each term. The recurring comparison and time-based refund example are illustrations only.
 3. **仅保存草稿** records the exact review including failed margin checks. Verify the revision in **最近修订** and the actor and price change in **所有者与操作记录**. Edits require a new calculation. On a conflict, preserve intended edits, choose **重新载入**, check the new revision, then make and review changes again. **分应用方案** opens the separate product records. Restricted operators retain only their existing product scope. An explicit product link opens that authorized product.
 
-This view has no publication or payment control. No commission rate, earned benefit, subscription, price offered to a customer or refund changes. See the [prepaid review contract](integration-contract.md#prepaid-membership-rehearsal) and [release gates](first-web-release-readiness.md#remaining-release-gates).
+4. The **全站会员发布状态** area shows the approved revision separately. On an enabled staff server with managed Authenticator sign-in and publish permission, select **审核发布**. Check the monthly, quarterly, half-year and annual totals, terms version, reward rate, cost expiry and all four contribution checks. Enter **操作原因**, select the confirmation box, then **确认发布全站会员**. Success shows the revision and all four totals. If another owner changes the revision, reload and review it again.
+5. **审核撤回** requires a separate reason, check and **确认撤回全站会员**. This stops new reviews without rewriting previous confirmations or paid rights. Publishing and withdrawing do not enable payment.
+6. **客户订阅记录 · 全站会员 → 查看已付款订单** shows one row per funded order with amount, terms, customer number, China-time coverage and cancellation status. A refund review is separate from returned funds.
+
+See the [prepaid review contract](integration-contract.md#prepaid-membership-rehearsal) and [release gates](first-web-release-readiness.md#remaining-release-gates).
 
 ### Review a saved price
 

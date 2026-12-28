@@ -56,6 +56,8 @@ Delivery remains the [B01–B07 commercial queue](https://github.com/ShenghangWa
 
 ## Company owner identity
 
+Check staff origin and consume the shared client attempt limit before parsing credentials on every staff authentication route, including invitation and enrollment. Use the identity verifier for a password. Compare the high-entropy standalone operator secret independently. Keep the existing per-factor limit and one-time code checks.
+
 The [owner sign-in](company-console.md#company-owner-sign-in) is a staff-only boundary. A trusted HTTPS company service verifies the product password and session, then ends the transient session. Fail closed on identity changes, closure or unavailable verification. The browser never receives a product token or an enrollment secret after handover. The staff file binds the company subject to an existing stable staff ID. Existing owners have equal operational scopes with the single exception of invitation authority.
 
 ## Effective pricing revisions
@@ -105,6 +107,14 @@ Use `POST /v1/commercial` with the private application's commercial permission, 
 Simulation comparison ZIP requires an active paid subscription. A trial or historical license preserves its original rights and free exports without adding ZIP. Each Atlas includes protected concept details and research downloads during that Atlas's own active trial or paid coverage. Refund or expiry removes the relevant coverage. Recompute from current records for every protected request. Trial availability is a separately reviewed price term.
 
 ## Prepaid membership rehearsal
+
+The authenticated staff pricing page owns one all-application catalog. Its publication pointer and increasing sequence are separate from the draft head. Only a managed MFA owner with full application and pricing permissions on an enabled staff server can confirm an exact saved revision. Require a reason, a matching sequence and fingerprint, current evidence, four passing cost reviews and commissions off. Withdrawal accepts an exact current pointer even after expiry. Record each decision, both snapshots and its replay key in the same transaction. A change, including withdrawal followed by republication, invalidates outstanding unconfirmed offers. Retain past confirmations and paid rights.
+
+The private service can opt in to published-only reviews separately. Require the exact current publication and never fall back to drafts, individual sales or bundles. Suppress standalone catalog responses. Both publication and customer review are independent of payment activation. An isolated rehearsal may still read an unpublished test draft.
+
+### Offer and receipt rules
+
+For a published review, bind the internal monthly product allocations and usage policy revisions into the quote fingerprint. Preserve the private allocation snapshot separately from the browser contract. A single paid receipt must reconcile in integer fen across all applications every month. Apply the existing per-application ceilings within one shared margin budget. Grant only elapsed monthly allowances, retain prior debits and revoke the exact receipt’s terms on cancellation. Replays cannot grant a second budget. The full-scope owner pricing screen lists paid receipts once and distinguishes service cancellation from confirmed return of funds. A schema without this capability must report it as unavailable.
 
 The owner-only membership draft can include an optional four-term schedule. The monthly field supplies the ordinary monthly rate. The other fields supply monthly equivalents for 3, 6 and 12 calendar months. Charge once in integer fen. A new revision affects only new quotes. Keep the existing single-product and bundle contracts separate. Never publish a saved rehearsal draft or use it to authorize a payment.
 

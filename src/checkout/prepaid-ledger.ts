@@ -1,3 +1,4 @@
+import { applyFunding } from "./membership-funding.js";
 import { COMPANY_ISSUER, companyApplications } from "../company/registry.js";
 import { ForbiddenError } from "../domain/errors.js";
 import { randomUUID } from "node:crypto";
@@ -106,6 +107,7 @@ export class PrepaidLedger {
         if (used.affectedRows !== 1) throw new ConflictError("Referral month unavailable");
       }
       await c.query("update membership_reviews set payment_ref=$1,paid_ms=$2 where id=$3",[event.reference,event.paidAt,quote.id]);
+      await applyFunding(c,who.subject,quote,event.paidAt);
       await firstAward(c,who,quote,event);
       return {id:quote.id,replay:false};
     });
@@ -147,6 +149,7 @@ export class PrepaidLedger {
       }
       await c.query("insert into membership_refund_reviews(id,review_id,recorded_ms,evidence) values($1,$2,$3,$4)",
         [reviewId,id,at,evidence]);
+      if (row.cancelled_ms === null) await applyFunding(c,who.subject,quote,at,true);
       await c.query("update membership_reviews set cancelled_ms=coalesce(cancelled_ms,$1) where id=$2",[at,id]);
       await c.query("update membership_rewards set reversed_ms=coalesce(reversed_ms,$1) where review_id=$2",[at,id]);
       return result;

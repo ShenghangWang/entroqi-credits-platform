@@ -5,9 +5,9 @@ import { DomainError } from '../domain/errors.js';
 import { ReferralProgram, type Registration } from './program.js';
 
 import {Payouts} from './payouts.js';
-export function registerReferrals(app:FastifyInstance,db:Database,keys:Buffer[],prepaid=false){
+export function registerReferrals(app:FastifyInstance,db:Database,keys:Buffer[],prepaid=false,published=false){
   if(!keys.length)return;
-  const program=new ReferralProgram(db,Date.now,prepaid);
+  const program=new ReferralProgram(db,Date.now,prepaid,published);
   app.post<{Body:Registration&{requestId?:string;claimCode?:string;includeInvitation?:boolean}}>('/v1/referrals',{
     bodyLimit:1024,
     onRequest:async(req,reply)=>{

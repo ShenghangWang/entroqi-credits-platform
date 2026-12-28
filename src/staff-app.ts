@@ -39,6 +39,7 @@ export async function buildStaffApp(db: Database, file: string, identity:OwnerId
       return reply.code(503).send({error:'staff_unavailable'});
     }
   });
-  await registerBackOfficeRoutes(app, db, source, totp, process.env.CREDITS_STAFF_REWARDS_ENABLED === 'true', read);
+  await registerBackOfficeRoutes(app, db, source, totp, process.env.CREDITS_STAFF_REWARDS_ENABLED === 'true', read,
+    process.env.CREDITS_STAFF_MEMBERSHIP_PUBLICATION === 'true');
   return app;
 }

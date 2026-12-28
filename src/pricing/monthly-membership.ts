@@ -16,7 +16,7 @@ export interface MonthlyMembershipReview {
   commissionBps: number;
 }
 
-function allocate(amount: bigint, weights: MonthlyMembershipReview["weights"]) {
+export function allocateMembership(amount: bigint, weights: MonthlyMembershipReview["weights"]) {
   if (weights.length !== companyApplications.length ||
       Array.from(weights).some(w => !w || Object.keys(w).sort().join(",") !== "application,weight" ||
         !Number.isSafeInteger(w.weight) || w.weight < 1)) {
@@ -62,7 +62,7 @@ export function reviewMonthlyMembership(input: MonthlyMembershipReview, now: num
   const scenario = structuredClone(input.scenario);
   const assessment = reviewCostScenario(scenario, input.costVersion, input.validUntil, now);
   const paid = BigInt(providerAmountCents(scenario.retailPrice));
-  const lines = allocate(paid, input.weights);
+  const lines = allocateMembership(paid, input.weights);
   const reserve = (paid * BigInt(input.commissionBps) + 9999n) / 10000n;
   const snapshot = {
     schemaVersion: 1, mode: "fixed_monthly" as const, revision: input.revision, termsVersion: input.termsVersion,

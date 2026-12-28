@@ -35,13 +35,19 @@ function reviewerCanUse(request: FastifyRequest) {
     (url === '/api/v1/auth/logout' || url === '/api/v1/platform/customers' || url === '/api/v1/platform/pricing/calculate');
 }
 
-function staffLoginIp(request: LoginRequest) {
+function sameOperatorToken(value: string, token: string) {
+  const bytes = Buffer.from(value);
+  const expected = Buffer.from(token);
+  return bytes.length === expected.length && timingSafeEqual(bytes, expected);
+}
+
+function staffLoginIp(request: FastifyRequest) {
   const forwarded = request.headers['x-entroqi-staff-client-ip'];
   return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.ip) && typeof forwarded === 'string' && isIP(forwarded)
     ? forwarded : request.ip;
 }
 
-export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp, staffRewardsEnabled = true, registrations?: RegistrationReader) {
+export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp, staffRewardsEnabled = true, registrations?: RegistrationReader, membershipPublication = false) {
   const data = new BackOfficeData(db);
   const verified = new WeakMap<FastifyRequest, PlatformOperator>();
   const sessionFactors = new WeakMap<FastifyRequest, string>();
@@ -108,10 +114,12 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     const content=consoleAssets?.files.get(request.params.file);if(!content)return reply.code(404).send();
     return reply.headers(common).type(request.params.file.endsWith('.js') ? 'application/javascript' : request.params.file.endsWith('.css') ? 'text/css' : 'application/octet-stream').send(content);
   });
-  const login = (enrollment: boolean | 'invitation' = false) => async (request: LoginRequest, reply: FastifyReply) => {
+  const loginAdmission = (enrollment: boolean | 'invitation' = false) => async (request: LoginRequest, reply: FastifyReply) => {
     reply.headers(common);
     if (!sameOrigin(request) || enrollment && request.headers.origin !== (enrollment === 'invitation' ? totp?.invitationOrigin : totp?.enrollmentOrigin)) return reply.code(403).send({ code: 'ORIGIN_REQUIRED', message: '请从授权的公司后台页面继续。' });
     if (!throttle.take(totp && enrollment !== true ? staffLoginIp(request) : request.ip)) return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
+  };
+  const login = (enrollment: boolean | 'invitation' = false) => async (request: LoginRequest, reply: FastifyReply) => {
     const { username, password, code } = request.body ?? {};
     const denied = () => reply.code(401).send({ message: totp ? '操作员账号、凭证或动态验证码无效。' : '操作员账号或凭证无效。' });
     if (typeof username!=='string'||typeof password!=='string'||!password||password.length>128)return denied();
@@ -120,10 +128,9 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     if (!(identity && email) && (!/^[A-Za-z0-9_-]{1,64}$/.test(username)||!/^[A-Za-z0-9_-]{43,128}$/.test(password)))return denied();
     let operators: PlatformOperator[];
     try { operators = await source.read(); } catch { sessions.clear(); return reply.code(503).send({ code: 'STAFF_CREDENTIALS_UNAVAILABLE', message: '后台凭证暂不可用，请联系授权运维。' }); }
-    const submittedHash = hash(password);
     const operator = identity && email ? operators.find(op=>op.ownerLogin?.email===email ||
         !op.ownerLogin && totp?.canInvite(op) && identity.creatorEmail===email) :
-      operators.find(item => !item.ownerLogin && timingSafeEqual(hash(item.token), submittedHash) && item.id === username);
+      operators.find(item => !item.ownerLogin && sameOperatorToken(password,item.token) && item.id === username);
     if(identity && enrollment==='invitation' && !email)return denied();
     if (!operator || !['developer','admin'].includes(roleOf(operator)) || operator.readOnlyReviewer && !totp) return denied();
     for (const [key, session] of sessions) if (session.expiresAt <= Date.now()) sessions.delete(key);
@@ -140,7 +147,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
           if(!link || 'invitationHash' in link) {
             if(typeof initial!=='string'||initial===password||initial.length>128)return denied();
             if(!link) {
-              if(enrollment||!totp.canInvite(operator)||!timingSafeEqual(hash(initial),hash(operator.token)))return denied();
+              if(enrollment||!totp.canInvite(operator)||!sameOperatorToken(initial,operator.token))return denied();
             } else {
               if(enrollment!=='invitation'||!await matchesInvitation(initial,link.invitationHash))return denied();
             }
@@ -171,11 +178,11 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     return wrap({ userInfo: operatorUser(operator), features: features(operator) });
   };
   if (totp) {
-    app.post('/api/v1/auth/totp/login', { bodyLimit: 2048 }, login());
-    if (totp.invitationOrigin) app.post('/api/v1/auth/totp/activate', { bodyLimit: 2048 }, login('invitation'));
-    if (totp.enrollmentOrigin) app.post('/api/v1/auth/totp/enroll', { bodyLimit: 2048 }, login(true));
+    app.post('/api/v1/auth/totp/login', { bodyLimit: 2048, onRequest: loginAdmission() }, login());
+    if (totp.invitationOrigin) app.post('/api/v1/auth/totp/activate', { bodyLimit: 2048, onRequest: loginAdmission('invitation') }, login('invitation'));
+    if (totp.enrollmentOrigin) app.post('/api/v1/auth/totp/enroll', { bodyLimit: 2048, onRequest: loginAdmission(true) }, login(true));
   } else {
-    app.post('/api/v1/auth/login', { bodyLimit: 2048 }, login());
+    app.post('/api/v1/auth/login', { bodyLimit: 2048, onRequest: loginAdmission() }, login());
   }
   const recoveryUrl = process.env.CREDITS_COMPANY_ACCOUNT_RECOVERY_URL;
   if (recoveryUrl) {
@@ -243,7 +250,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
       return handleBenefits(()=>benefits.change(caller(req)!,scopedStaff(req),req.body),reply);
     });
   }
-  registerBackOfficePricing(app,db,{guard,caller,sameOrigin,headers:common},staffRewardsEnabled);
+  registerBackOfficePricing(app,db,{guard,caller,sameOrigin,headers:common},staffRewardsEnabled, membershipPublication && !!totp);
   app.post<{Body:Record<string,unknown>}>('/api/v1/platform/users',{preHandler:guard,bodyLimit:4096},(request,reply)=>{
     if(!sameOrigin(request))return reply.code(403).send({message:'来源校验失败。'});
     if(request.body?.targetRole==='user' && ['applicationCode','planCode','initialPoints'].some(k=>k in request.body))return reply.code(400).send({message:'公司账号创建不绑定应用、套餐或初始积分；付费权益须独立处理。'});

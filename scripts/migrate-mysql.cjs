@@ -784,6 +784,15 @@ MIGRATIONS.push({name:'000022_prepaid_reviews',statements:[
 ]});
 DOWN_TABLES.unshift('membership_refund_reviews','membership_rewards','membership_reviews');
 
+MIGRATIONS.push({name:'000023_membership_funding',statements:[
+ `CREATE TABLE IF NOT EXISTS membership_funding (
+  review_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  allocation JSON NOT NULL,
+  FOREIGN KEY(review_id) REFERENCES membership_reviews(id)
+ ) ENGINE=InnoDB`
+]});
+DOWN_TABLES.unshift('membership_funding');
+
 function mysqlConfig() {
   return {
     ...require("../src/config/mysql-trust.cjs")(),

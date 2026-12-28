@@ -67,9 +67,14 @@ it("isolates owner reviews, prevents stale writes and keeps concurrent revisions
       expect((await app.inject({headers, url: base})).statusCode).toBe(403);
       expect((await post(headers, "/preview", proposal)).statusCode).toBe(403);
       expect((await post(headers, "/versions", {})).statusCode).toBe(403);
+      expect((await post(headers, "/publication", {})).statusCode).toBe(403);
+      expect((await app.inject({headers,url:base+"/publication"})).statusCode).toBe(403);
+      expect((await app.inject({headers,url:base+"/receipts"})).statusCode).toBe(403);
     }
     const a = await login(owner), b = await login(partner);
     for (const headers of [a,b]) {
+      expect((await post(headers, "/publication", {})).statusCode).toBe(403);
+      expect((await app.inject({headers,url:base+"/publication"})).json()).toMatchObject({data:{canPublish:false}});
       const products = await app.inject({headers, url: '/api/v1/platform/pricing/products'});
       expect(products.json<{data:{membershipEditor:unknown}}>().data.membershipEditor).toEqual({
         defaultView: "membership", monthly: "20.00",

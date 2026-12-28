@@ -37,7 +37,7 @@ export async function payee(c:DatabaseClient,subject:string){
 }
 
 export class ReferralProgram {
-  constructor(private db:Database,private now=Date.now,private prepaid=false) {}
+  constructor(private db:Database,private now=Date.now,private prepaid=false,private published=false) {}
 
   async settings(){
     const history=(await this.db.query(`select scope_key scope,revision,bps,actor,reason,effective_ms changedAt
@@ -164,7 +164,7 @@ export class ReferralProgram {
     const usage=await Promise.all(companyApplications.map(a=>usageBalance(this.db,subject,a.application,this.now())));
     const invitation={code:owner.source_code,active:!!owner.active};
     if (this.prepaid) return {...(includeInvitation?{invitation}:{}),usage,code:owner.code,
-      ...await membershipBenefits(this.db,subject,this.now())};
+      ...await membershipBenefits(this.db,subject,this.now(),this.published)};
     const rewards=(await this.db.query<{bps:number}>(`select discount_bps bps from referral_members
       where source_code=$1 and discount_bps>0 and consumed=0 and (reservation is null or
       (reserved_until<=$2 and not exists (select 1 from alipay_subscription_orders o where o.quote_id=reservation and o.status<>'closed')))

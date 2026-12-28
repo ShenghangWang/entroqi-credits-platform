@@ -38,7 +38,7 @@ Use the locked test runner and original console build dependencies. Check both d
 
 ### Fresh MySQL authentication
 
-Use `npm run db:status` with the same connection settings before and after an approved migration. It reads the complete migration list, including `000021_profile_invitations` and `000022_prepaid_reviews`. Missing rows appear as `pending`. Check that each expected migration is listed as `up` after migration. This reports the migration ledger, so also verify the schema against the intended release in isolation.
+Use `npm run db:status` with the same connection settings before and after an approved migration. It reads the complete migration list, including `000021_profile_invitations`, `000022_prepaid_reviews` and `000023_membership_funding`. Missing rows appear as `pending`. Check that each expected migration is listed as `up` after migration. This reports the migration ledger, so also verify the schema against the intended release in isolation.
 
 For password authentication on the isolated MySQL 8.4 network, pin the server's own public authentication key before running the first migration, service or staff check. Obtain `public_key.pem` from the trusted database host or the specific Compose service data directory through an administrator-controlled channel. Inspect the public fingerprint. Never copy the server private key. With a locally trusted public file, set `MYSQL_SERVER_PUBLIC_KEY` to the single-line public SPKI produced by `openssl pkey -pubin -in /trusted/public_key.pem -outform DER | openssl base64 -A`. Pass the same value to the private service environment and operator tools. For Compose, start MySQL first, then add this value to the private env file before starting clients. The public key authenticates the password exchange only. Keep the database private.
 
@@ -108,6 +108,14 @@ Unified Credits CI builds the original Vue console and runs `verify:pricing-ui -
 4. If public sign-in or any denial check fails, remove the staff site import, validate and reload Caddy, and confirm the public staff URL is closed. Keep the verified console available through the existing SSH tunnel using the current MFA authority. Restoring an older staff file could reintroduce a lost or revoked authenticator. Keep the latest file and key for rollback. After any disaster restore from an older authority, reconcile revocations before exposing it. For a lost phone, independently verify the holder and use `reset-totp` over SSH. Verify the old authenticator and sessions fail before the holder binds the replacement privately.
 
 #### Staff database compatibility
+
+### Membership publication and usage
+
+Keep both new settings unset by default. Before any approved deployment, verify the encrypted restore point, run the forward migrations twice on a copy, check the schema ledger and confirm that the prior server still serves the existing accounts. Migration 000023 adds one private allocation table. Earlier staff installations retain the draft editor. Keep the private service and the staff process on their distinct credentials and listeners.
+
+- Only the isolated managed MFA staff server reads `CREDITS_STAFF_MEMBERSHIP_PUBLICATION=true`. Publication checks schema readiness, pricing permissions, all-application owner scope, latest revision, reason, confirmation, margin and cost expiry. It grants no payment permission.
+- A separate private service with `CREDITS_MEMBERSHIP_CATALOG=published` reads only approved offers. The published review mode rejects rehearsal and checkout together or separately. Use a separate, application-scoped usage credential for metered server requests. Treat unsettled reservations as spent until reconciled.
+- Roll back by closing new reviews first, removing these two flags and returning to the prior packages. Never reactivate legacy checkout as a fallback. Preserve receipts, benefit terms, ledger and schema. If paid rights or unsettled holds exist, keep compatible readers available until reconciliation. The destructive database teardown command is for disposable fixtures only.
 
 The dedicated staff process defaults to the catalog, administration and audit routes supported by both 000017 migrations. Keep `CREDITS_STAFF_REWARDS_ENABLED` unset for this configuration. The console receives the capability at login and session refresh. It skips the reward and subscription management panels and the server omits their API handlers. To enable those tools on a separately qualified installation, first verify migrations through 000021, scoped grants and the ledger recovery drill, then set `CREDITS_STAFF_REWARDS_ENABLED=true` and restart the staff process. This setting alone grants no commission clearance and does not open customer checkout.
 

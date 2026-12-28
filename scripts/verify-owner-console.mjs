@@ -41,6 +41,7 @@ async function nextCode(id){
 async function checkCompanyOwners(){
  await app.close();
  delete process.env.CREDITS_STAFF_REWARDS_ENABLED;
+ process.env.CREDITS_STAFF_MEMBERSHIP_PUBLICATION='true';
  const staff='https://staff.example.invalid';
  process.env.CREDITS_STAFF_INVITATION_ORIGIN=staff;
  process.env.CREDITS_CONSOLE_ORIGINS=origin+','+staff;
@@ -128,6 +129,30 @@ async function checkCompanyOwners(){
  await tab.goto(staff+'/back-office/pricing');
  await tab.getByRole('region',{name:'全站会员方案概览'}).waitFor();
  assert.equal(await tab.locator('.plan-choice').count(),0);
+ const panel=tab.getByRole('region',{name:'全站会员草稿'});
+ const status=panel.getByRole('region',{name:'全站会员发布状态'});
+ await status.getByText('全站会员尚未发布').waitFor();
+ await click('查看已付款订单');
+ await panel.getByText(/共 0 笔/).waitFor();
+ for(const [field,value] of [['条款版本','fixture-terms'],['成本依据与日期','仅限隔离测试，不得作为实际成本依据'],['客服时长','1'],['人工每小时','3']]){
+   await panel.getByLabel(field).fill(value);
+ }
+ await click('测算方案');
+ await click('仅保存草稿');
+ await click('审核发布');
+ await status.getByLabel('操作原因').fill('仅限隔离测试环境发布');
+ assert.equal(await status.getByRole('button',{name:'确认发布全站会员'}).isDisabled(),true);
+ await status.getByRole('checkbox').check();
+ await click('确认发布全站会员');
+ await status.getByText('已发布 · 修订 1').waitFor();
+ for(const total of ['20','57','108','204'])assert.ok((await status.innerText()).includes('¥'+total+'.00'));
+ await click('审核撤回');
+ assert.equal(await status.getByRole('checkbox').isChecked(),false);
+ await status.getByLabel('操作原因').fill('仅限隔离测试环境撤回');
+ await status.getByRole('checkbox').check();
+ await click('确认撤回全站会员');
+ await status.getByText('全站会员尚未发布').waitFor();
+ checks.push('Named MFA owner published and withdrew all four test terms with independent confirmations.');
  await tab.getByRole('button',{name:'分应用方案',exact:true}).click();
  await tab.getByRole('button',{name:'仅保存草稿',exact:true}).waitFor();
  await tab.getByRole('button',{name:'审核并发布价格',exact:true}).waitFor();

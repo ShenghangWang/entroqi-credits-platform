@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, open, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codeGenerator } from './invitation-fixture.js';
@@ -64,8 +64,11 @@ it('enrolls only privately, requires both factors and consumes each code once ev
   const { directory, file, key, owner, clock } = await fixture();
   const qr = join(directory, 'owner.png');
   await stageStaffTotp(file, key, owner.id, qr, 'Disposable owner enrollment');
-  expect((await stat(qr)).mode & 0o777).toBe(0o600);
-  expect((await readFile(qr)).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  const image = await open(qr, 'r');
+  try {
+    expect((await image.stat()).mode & 0o777).toBe(0o600);
+    expect((await image.readFile()).subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  } finally { await image.close(); }
   const code = await codeGenerator(file, key, owner.id);
   const [first, second] = await Promise.all([start(file), start(file)]);
   expect((await submit(first, owner, code(initialTime))).statusCode).toBe(401);
@@ -132,6 +135,10 @@ it('limits each HTTPS client at the loopback edge and ignores remote claims to b
     expect((await attempt('198.51.100.10', `203.0.113.${index + 1}`)).statusCode).toBe(401);
   }
   expect((await attempt('127.0.0.1', '192.0.2.10')).statusCode).toBe(429);
+  const invalid = await app.inject({method:'POST',url:'/api/v1/auth/totp/login',remoteAddress:'127.0.0.1',
+    headers:{origin:https,'x-entroqi-staff-client-ip':'192.0.2.10','content-type':'application/json'},payload:'{'});
+  expect(invalid.statusCode).toBe(429);
+  expect(invalid.headers['retry-after']).toBe('60');
   expect((await attempt('127.0.0.1', '192.0.2.11')).statusCode).toBe(401);
   expect((await attempt('198.51.100.10', '203.0.113.30')).statusCode).toBe(429);
 });
