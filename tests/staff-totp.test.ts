@@ -143,6 +143,23 @@ it('limits each HTTPS client at the loopback edge and ignores remote claims to b
   expect((await attempt('198.51.100.10', '203.0.113.30')).statusCode).toBe(429);
 });
 
+it('shares the pre-body budget across sign-in, activation and enrollment and recovers at the next window', async () => {
+  const {file, owner, clock} = await fixture();
+  vi.stubEnv('CREDITS_STAFF_CREATOR_ID', owner.id);
+  vi.stubEnv('CREDITS_STAFF_INVITATION_ORIGIN', https);
+  const app = await start(file);
+  const malformed = (action:string) => app.inject({method:'POST',url:`/api/v1/auth/totp/${action}`,
+    remoteAddress:'127.0.0.1',headers:{origin:action==='enroll'?local:https,'content-type':'application/json'},payload:'{'});
+  for (let i=0;i<20;i++) expect((await malformed(i%2?'login':'activate')).statusCode).toBe(400);
+  for (const action of ['enroll','login','activate']) {
+    const limited=await malformed(action);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.headers['set-cookie']).toBeUndefined();
+  }
+  clock.mockReturnValue(initialTime+60_000);
+  expect((await malformed('enroll')).statusCode).toBe(400);
+});
+
 it('rejects an expired enrollment and fails closed on an unsafe encryption key file', async () => {
   const { directory, file, key, keyFile, owner, clock } = await fixture();
   await stageStaffTotp(file, key, owner.id, join(directory, 'owner.png'), 'Disposable pending enrollment');

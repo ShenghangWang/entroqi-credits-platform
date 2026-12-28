@@ -17,6 +17,10 @@ import { registerAdministrationRoutes } from './administration-routes.js';
 import { operatorFingerprint, StaffLoginThrottle, type OperatorSource } from './operator-source.js';
 import { enrolledStaffFactor, isStaffOrigin, type StaffTotp } from './staff-totp.js';
 
+declare module 'fastify' {
+  interface FastifyContextConfig { rateLimit?: StaffLoginThrottle }
+}
+
 const hash = (text: string) => createHash('sha256').update(text).digest();
 type LoginRequest = FastifyRequest<{ Body: { username?: string; password?: string; code?: string; initialPassword?: string } }>;
 const reviewerReads = new Set([
@@ -117,7 +121,12 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
   const loginAdmission = (enrollment: boolean | 'invitation' = false) => async (request: LoginRequest, reply: FastifyReply) => {
     reply.headers(common);
     if (!sameOrigin(request) || enrollment && request.headers.origin !== (enrollment === 'invitation' ? totp?.invitationOrigin : totp?.enrollmentOrigin)) return reply.code(403).send({ code: 'ORIGIN_REQUIRED', message: '请从授权的公司后台页面继续。' });
-    if (!throttle.take(totp && enrollment !== true ? staffLoginIp(request) : request.ip)) return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
+    // Share the same bounded IP budget across all credential entry points.
+    const policy = request.routeOptions.config;
+    if (policy.rateLimit !== throttle) {
+      return reply.code(503).send({ code: 'STAFF_CREDENTIALS_UNAVAILABLE', message: '登录服务暂不可用。' });
+    }
+    if (!policy.rateLimit.take(totp && enrollment !== true ? staffLoginIp(request) : request.ip)) return reply.header('Retry-After', '60').code(429).send({ code: 'TOO_MANY_ATTEMPTS', message: '尝试过于频繁，请稍后重试。' });
   };
   const login = (enrollment: boolean | 'invitation' = false) => async (request: LoginRequest, reply: FastifyReply) => {
     const { username, password, code } = request.body ?? {};
@@ -178,11 +187,11 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     return wrap({ userInfo: operatorUser(operator), features: features(operator) });
   };
   if (totp) {
-    app.post('/api/v1/auth/totp/login', { bodyLimit: 2048, onRequest: loginAdmission() }, login());
-    if (totp.invitationOrigin) app.post('/api/v1/auth/totp/activate', { bodyLimit: 2048, onRequest: loginAdmission('invitation') }, login('invitation'));
-    if (totp.enrollmentOrigin) app.post('/api/v1/auth/totp/enroll', { bodyLimit: 2048, onRequest: loginAdmission(true) }, login(true));
+    app.post('/api/v1/auth/totp/login', { config: { rateLimit: throttle }, bodyLimit: 2048, onRequest: loginAdmission() }, login());
+    if (totp.invitationOrigin) app.post('/api/v1/auth/totp/activate', { config: { rateLimit: throttle }, bodyLimit: 2048, onRequest: loginAdmission('invitation') }, login('invitation'));
+    if (totp.enrollmentOrigin) app.post('/api/v1/auth/totp/enroll', { config: { rateLimit: throttle }, bodyLimit: 2048, onRequest: loginAdmission(true) }, login(true));
   } else {
-    app.post('/api/v1/auth/login', { bodyLimit: 2048, onRequest: loginAdmission() }, login());
+    app.post('/api/v1/auth/login', { config: { rateLimit: throttle }, bodyLimit: 2048, onRequest: loginAdmission() }, login());
   }
   const recoveryUrl = process.env.CREDITS_COMPANY_ACCOUNT_RECOVERY_URL;
   if (recoveryUrl) {
