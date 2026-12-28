@@ -6,6 +6,8 @@ For authorized Entroqi maintainers, the [Entroqi master guide](https://github.co
 
 ## Resume baseline and evidence
 
+**28 December 2026, restricted payment rehearsal.** The [one-order adapter](integration-contract.md#one-restricted-membership-order) checks a full-price first month, confirmation, signed notification, transaction lookup and fee treatment. The adapter rejects production mode and is absent from HTTP routes. Local tests use disposable keys, a simulated trade lookup and synthetic statement extracts. No merchant transaction or deposit is established.
+
 **28 December 2026, staged membership release.** The existing [owner page](company-console.md#review-one-monthly-membership) separates the latest draft from the active publication, requires a second confirmation and records decisions in the existing audit trail. [Published review](integration-contract.md#prepaid-membership-rehearsal) resolves the approved four-term revision only. Changing the draft leaves current offers intact. The [funding migration](deployment.md#membership-publication-and-usage) stores the exact monthly allocation separately from customer data. One paid order creates one receipt with monthly usage limits for each application. Refund review retains that receipt and ends associated funded access. These are isolated capabilities. No change to existing prices, customer checkout or provider activation follows from installing the source.
 
 Staff admission now checks the origin and client attempt limit before body parsing. The legacy high-entropy operator credential is compared separately from company email authentication. The QR fixture inspects permissions and content on one open file. The root test toolchain resolves Vite 8.4.6. Preserve the separate console lock.

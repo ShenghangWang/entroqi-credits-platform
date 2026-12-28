@@ -1,11 +1,14 @@
 import { afterAll, expect, it, vi } from "vitest";
-import { randomBytes, randomUUID } from "node:crypto";
+import { generateKeyPairSync, sign, randomBytes, randomUUID } from "node:crypto";
 import { loadEnv } from "../src/config/env.js";
 import { createDatabase } from "../src/db/pool.js";
 import { buildPrivateApp, type ServiceCredential } from "../src/private-api.js";
 import { COMPANY_ISSUER, companyApplications } from "../src/company/registry.js";
 import { MembershipDrafts, membershipDraftKey, previewMembership } from "../src/pricing/membership-drafts.js";
 import { MembershipPublication, publicationKey } from "../src/pricing/membership-publication.js";
+import { createAlipayProvider, parseAlipayForm, type CheckoutProvider, type VerifiedTrade } from "../src/checkout/alipay.js";
+import { RestrictedMembershipOrder } from "../src/checkout/restricted-membership.js";
+import { PrepaidReviews } from "../src/checkout/prepaid-reviews.js";
 import { PrepaidLedger } from "../src/checkout/prepaid-ledger.js";
 import { meter, balance } from "../src/referrals/meter.js";
 import { listAudit } from "../src/back-office/audit-trail.js";
@@ -151,5 +154,122 @@ it("only quotes a reviewed catalog, protects customer confirmations and logs a s
     expect((await listAudit(db,apps,1,50,owner,false)).total).toBe(0);
   } finally {
     await app.close();
+  }
+});
+
+it("admits one consent-bound full-price monthly order and verifies local RSA2 notices before delivery",async()=>{
+  const buyer={issuer:COMPANY_ISSUER,application:"simulation",subject:randomUUID()};
+  vi.stubEnv("CREDITS_MEMBERSHIP_CATALOG","published");
+  vi.stubEnv("CREDITS_MEMBERSHIP_REHEARSAL","0");
+  const app=await buildPrivateApp(db,services);
+  const keys=()=>generateKeyPairSync("rsa",{modulusLength:2048,privateKeyEncoding:{type:"pkcs8",format:"pem"},
+    publicKeyEncoding:{type:"spki",format:"pem"}});
+  const local=keys(),merchant=keys();
+  const sdk=createAlipayProvider({mode:"sandbox",appId:"1234567890123456",sellerId:"2088000000000000",
+    privateKey:merchant.privateKey,alipayPublicKey:local.publicKey,notifyUrl:"https://example.test/notice",
+    returnUrl:"https://example.test/",checkoutTitle:"Local fixture"});
+  let evidence:VerifiedTrade|undefined,clock=Date.now();
+  // The actual SDK signs the cashier and checks the synthetic notification.
+  // The query is an injected result. Never contact Alipay or follow the URL.
+  const provider:CheckoutProvider={...sdk,trade:()=>Promise.resolve(evidence?{state:"paid",trade:evidence}:{state:"waiting"})};
+  const ledger=new PrepaidLedger(db,()=>clock);
+  try {
+    const provision=await app.inject({method:"POST",url:"/v1/customer",
+      headers:{authorization:"Bearer "+services[0]!.token},payload:{subject:buyer.subject,action:"provision"}});
+    expect(provision.statusCode).toBe(200);
+    const decision=await save((await pub.status()).candidate?.revision??0);
+    await pub.decide(owner,decision);
+    clock=Date.now();
+    const reviews=new PrepaidReviews(db,()=>clock,true);
+    const review=await reviews.run(buyer,{action:"review",months:1,locale:"zh"});
+    const {quote}=review;
+    const accepted=await reviews.run(buyer,{action:"confirm",id:quote.id,agreed:true,digest:review.digest});
+    const approval={quoteId:quote.id,versionId:quote.versionId,termsVersion:quote.termsVersion,
+      proof:accepted.proof!,subject:buyer.subject,admission:"open" as const};
+    const open=new RestrictedMembershipOrder(db,provider,approval,()=>clock);
+    const closed=new RestrictedMembershipOrder(db,provider,{...approval,admission:"closed"},()=>clock);
+    expect(()=>new RestrictedMembershipOrder(db,{...provider,merchant:{...sdk.merchant,mode:"production"}},approval)).toThrow();
+    await expect(closed.open(buyer,quote.id)).rejects.toThrow();
+    await expect(open.open({...buyer,subject},quote.id)).rejects.toThrow();
+    await expect(open.open({...buyer,application:"atlas-ai"},quote.id)).rejects.toThrow();
+    await expect(open.open(buyer,randomUUID())).rejects.toThrow();
+    await expect(open.recover()).rejects.toThrow();
+    for(const change of [{proof:"0".repeat(64)},{versionId:randomUUID()},{termsVersion:"wrong"}]){
+      await expect(new RestrictedMembershipOrder(db,provider,{...approval,...change},()=>clock).open(buyer,quote.id)).rejects.toThrow();
+    }
+    const [one,two]=await Promise.all([open.open(buyer,quote.id),open.open(buyer,quote.id)]);
+    expect(two.orderNo).toBe(one.orderNo);
+    const restarted=new RestrictedMembershipOrder(db,provider,approval,()=>clock);
+    expect((await restarted.open(buyer,quote.id)).orderNo).toBe(one.orderNo);
+    const signed=new URL(one.cashier);
+    expect(JSON.parse(signed.searchParams.get("biz_content")!)).toMatchObject({total_amount:"20.00",out_trade_no:one.orderNo});
+    expect(signed.searchParams.get("sign")).toBeTruthy();
+    expect(await closed.recover()).toBe("waiting");
+    const changed=new RestrictedMembershipOrder(db,provider,{...approval,subject},()=>clock);
+    await expect(changed.open({...buyer,subject},quote.id)).rejects.toThrow();
+    const tradeNo="20261228000000001234", paidAt=Math.floor(clock/1000)*1000;
+    const fields={app_id:sdk.merchant.appId,seller_id:sdk.merchant.sellerId,out_trade_no:one.orderNo,
+      trade_no:tradeNo,total_amount:"20.00",gmt_payment:new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai",
+        year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"}).format(paidAt),
+      trade_status:"TRADE_SUCCESS"};
+    function notice(change:Partial<typeof fields>={}){
+      const data={...fields,...change};
+      const payload=Object.entries(data).sort(([a],[b])=>a<b?-1:1).map(([k,v])=>k+"="+v).join("&");
+      const form=new URLSearchParams({...data,sign_type:"RSA2",sign:sign("RSA-SHA256",Buffer.from(payload),local.privateKey).toString("base64")});
+      return parseAlipayForm(form.toString());
+    }
+    const good=notice();
+    await expect(open.notify({...good,total_amount:"20.01"})).rejects.toThrow();
+    await expect(open.notify(notice({seller_id:"2088000000000001"}))).rejects.toThrow();
+    await expect(open.notify(notice({total_amount:"19.99"}))).rejects.toThrow();
+    await expect(open.notify(notice({out_trade_no:"EQST"+"1".repeat(32)}))).rejects.toThrow();
+    const trade={merchantConfirmed:false,amountMinor:"2000",orderNo:one.orderNo,tradeNo,paidAt};
+    evidence=trade;
+    await expect(closed.recover()).rejects.toThrow();
+    evidence=undefined;
+    await expect(open.notify(good)).rejects.toThrow();
+    await expect(restarted.open(buyer,quote.id)).rejects.toThrow();
+    await expect(closed.notify(notice({trade_no:tradeNo+"1"}))).rejects.toThrow();
+    for(const change of [{tradeNo:tradeNo+"1"},{amountMinor:"4900"},{paidAt:paidAt+1000},{orderNo:"EQST"+"2".repeat(32)}]){
+      evidence={...trade,...change};
+      await expect(closed.notify(good)).rejects.toThrow();
+    }
+    const access=()=>ledger.access(buyer,"fixture");
+    expect(await access()).toBeNull();
+    evidence=trade;
+    clock=quote.expiresAt+1000;
+    await expect(open.open(buyer,quote.id)).rejects.toThrow();
+    const delivered=await Promise.all([closed.notify(good),restarted.recover(),closed.notify(good)]);
+    expect(delivered.sort()).toEqual(["already_recorded","already_recorded","recorded"]);
+    evidence={...trade,merchantConfirmed:true};
+    expect(await closed.recover()).toBe("already_recorded");
+    expect((await access())?.entitled).toBe(true);
+    expect((await db.query("select id from benefit_terms where subject=$1",[buyer.subject])).rows).toHaveLength(3);
+    const posted = {
+      statement:{currency:"CNY",status:"posted",sellerId:sdk.merchant.sellerId,orderNo:one.orderNo,tradeNo,
+        amountMinor:2000,payoutRef:"disposable-payout",lines:1,processingFee:{minor:12,posting:"withheld"},
+        payoutFee:{minor:2,posting:"debited",debitRef:"debit"},payoutMinor:1988},
+      credit:{currency:"CNY",status:"cleared",sameCompany:true,payoutRef:"disposable-payout",
+        bankRef:"disposable-credit",valueAt:clock,amountMinor:1988},
+      feeDebits:[{ref:"debit",minor:2,status:"posted"}],
+    } satisfies import("../src/checkout/restricted-membership.js").DepositEvidence;
+    expect(await closed.reconcile(posted)).toEqual({grossMinor:2000,withheldMinor:12,bankCreditMinor:1988,separateDebitsMinor:2,netMinor:1986});
+    for (const change of [{amountMinor:1986},{payoutRef:"other"},{valueAt:paidAt-1},{bankRef:""}]) {
+      await expect(closed.reconcile({...posted,credit:{...posted.credit,...change}})).rejects.toThrow();
+    }
+    await expect(closed.reconcile({...posted,feeDebits:[]})).rejects.toThrow();
+    await expect(closed.reconcile({...posted,statement:{...posted.statement,lines:2}})).rejects.toThrow();
+    await expect(closed.reconcile({...posted,statement:{...posted.statement,tradeNo:"00000000000000000000"}})).rejects.toThrow();
+    await ledger.cancellation(buyer,quote.id,randomUUID(),{requestedAt:clock,terminatedAt:clock,cause:"customer",returnedMinor:0});
+    expect(await closed.recover()).toBe("already_recorded");
+    expect(await access()).toBeNull();
+    await expect(closed.reconcile(posted)).rejects.toThrow();
+  } finally {
+    await app.close();
+    await db.query("delete from pricing_actions where actor_id='restricted-membership-sandbox'");
+    await db.query("delete from benefit_terms where subject=$1",[buyer.subject]);
+    for(const table of ["membership_refund_reviews","membership_rewards","membership_funding"])
+      await db.query("delete from "+table+" where review_id in (select id from membership_reviews where subject=$1)",[buyer.subject]);
+    await db.query("delete from membership_reviews where subject=$1",[buyer.subject]);
   }
 });

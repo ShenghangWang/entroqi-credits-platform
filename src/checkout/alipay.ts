@@ -28,7 +28,7 @@ export interface CheckoutProvider {
 
 const paid = (value: unknown) => value === 'TRADE_SUCCESS' || value === 'TRADE_FINISHED';
 export const orderNumberPattern = /^EQ(?:ST|PR)[a-f0-9]{32}$/;
-const tradeNumberPattern = /^\d{12,64}$/;
+export const tradeNumberPattern = /^\d{12,64}$/;
 const chinaTime = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',

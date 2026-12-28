@@ -71,6 +71,10 @@ The rehearsal used fixture offers and trusted fixture settlement. Provider sandb
 
 ### Restricted website payment
 
+**28 December 2026.** The new [all-product test](integration-contract.md#one-restricted-membership-order) exercises a single ¥20 month only. The official SDK signs a sandbox cashier and checks locally signed notifications. Two callbacks and a concurrent recovery produce one receipt. Simulated deposit checks separate withheld fees and independent debits. The class has no network entry point and rejects production. A real test still needs a reviewed provider path, refund handling, per-order approval, independent statement evidence and actual corporate bank credit.
+
+The following instructions apply to the earlier per-product and bundle adapter. Keep that production route disabled for the new membership.
+
 Use an explicitly configured Alipay SDK adapter in the private Credits service. Persist one merchant order for each accepted subscription or aggregate quote before signing a cashier request. Bind the order to the company customer, CNY amount, coverage, expiry, environment, app and seller. Refuse overlapping open orders for the same customer and covered products. Checkout uses a distinct app-scoped service permission. The provider callback listener receives no customer, staff or legacy billing routes.
 
 For fulfilment, verify an RSA2 notification and match the app, seller, merchant order, provider trade and total. Save the verified correlation before querying the trade so recovery can retry after an outage. Require the signed trade query to confirm the payment and bind it to the same order. The existing settlement writers atomically record the order outcome and maintain grants, including aggregate grants. The operator-only full refund uses one persistent provider request reference and a signed refund query. Receipt replay can neither duplicate grants nor restore a refunded subscription.

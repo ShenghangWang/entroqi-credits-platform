@@ -92,6 +92,13 @@ async function offer(c: DatabaseClient, who: CommercialPrincipal, choice: Review
   return {quote,funding};
 }
 export type Offer = Awaited<ReturnType<typeof offer>>['quote'];
+
+export async function verifyCurrentOffer(c: DatabaseClient, who: CommercialPrincipal, quote: Offer, now: number, published: boolean) {
+  if (quote.expiresAt <= now || quote.offeredAt > now) throw stale();
+  const verified = await offer(c, who, {action:"review", months:quote.term.months, locale:quote.locale},
+    quote.offeredAt, quote.id, now, published);
+  if (requestHash(verified.quote) !== requestHash(quote)) throw stale();
+}
 const binding = ({subject, issuer, application}: CommercialPrincipal) => ({subject, issuer, application});
 
 export async function lockedReview(c: DatabaseClient, who: CommercialPrincipal, id: string) {
@@ -178,13 +185,10 @@ export class PrepaidReviews {
       const {quote, digest} = saved;
       if (input.digest !== digest) throw stale();
       if (saved.acceptedAt !== null) return { quote, digest, acceptedAt: saved.acceptedAt, proof: saved.proof };
-      if (quote.expiresAt <= now || quote.offeredAt > now) throw stale();
       const pending = await c.query(`select id from membership_reviews where subject=$1 and accepted_ms is not null
         and payment_ref is null and expires_ms>$2 limit 1 for update`,[who.subject, now]);
       if (pending.rows.length) throw stale();
-      const verified = await offer(c,who,{ action:"review", months:quote.term.months, locale:quote.locale },
-        quote.offeredAt, quote.id, now,this.published);
-      if (requestHash(verified.quote) !== requestHash(quote)) throw stale();
+      await verifyCurrentOffer(c, who, quote, now, this.published);
       const proof = requestHash({digest, acceptedAt: now, agreed: true, button: quote.notice.button});
       await c.query("update membership_reviews set accepted_ms=$1,receipt_hash=$2 where id=$3",[now,proof,input.id]);
       return { quote, digest, acceptedAt: now, proof };

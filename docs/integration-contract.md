@@ -112,6 +112,14 @@ The authenticated staff pricing page owns one all-application catalog. Its publi
 
 The private service can opt in to published-only reviews separately. Require the exact current publication and never fall back to drafts, individual sales or bundles. Suppress standalone catalog responses. Both publication and customer review are independent of payment activation. An isolated rehearsal may still read an unpublished test draft.
 
+### One restricted membership order
+
+Qualify the private membership payment boundary in a disposable sandbox only. Bind one approved company subject, published revision, terms, confirmation proof, merchant and first full-price ¥20 month. Reserve the sole slot durably before signing. A retry must reuse the same order. A new approval, restart, withdrawal or refund must never reopen it. Closing admission prevents new cashier URLs while allowing verification of funds already sent.
+
+A browser redirect never grants rights. Match the SDK-verified notification with a signed transaction lookup. Without a notification require affirmative merchant evidence from the lookup. Enforce the order, trade, CNY amount, time and purchase identity. Only a verified paid result may enter the existing transactional ledger. Exclude referral compensation during this restricted test. Keep the older single-product test separate and closed. This adapter has no HTTP or production configuration.
+
+The read-only reconciliation check requires a stored verified notification and receipt. For an isolated CNY deposit, match one posted order and trade to one payout reference and a cleared same-company bank credit. Match each separately posted fee to a distinct debit. Reject drafts, incomplete references, unmatched amounts, cancelled orders and batches. Use actual protected statements for evidence. This consistency check cannot establish their authenticity. A batch or independent adjustment requires review of all its lines.
+
 ### Offer and receipt rules
 
 For a published review, bind the internal monthly product allocations and usage policy revisions into the quote fingerprint. Preserve the private allocation snapshot separately from the browser contract. A single paid receipt must reconcile in integer fen across all applications every month. Apply the existing per-application ceilings within one shared margin budget. Grant only elapsed monthly allowances, retain prior debits and revoke the exact receipt’s terms on cancellation. Replays cannot grant a second budget. The full-scope owner pricing screen lists paid receipts once and distinguishes service cancellation from confirmed return of funds. A schema without this capability must report it as unavailable.
