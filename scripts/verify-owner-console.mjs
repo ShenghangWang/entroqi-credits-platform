@@ -1,4 +1,6 @@
 // Verify the actual private original Vue console against disposable MySQL.
+import {createServer} from 'node:http';
+import {COMPANY_ISSUER} from '../dist/company/registry.js';
 import {ReferralProgram} from '../dist/referrals/program.js';
 import {randomBytes,createDecipheriv} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
@@ -144,6 +146,22 @@ async function signIn(id,credential,enroll=false){
  if(enroll)await page.getByText('绑定成功。',{exact:false}).waitFor();
  else await page.getByRole('button',{name:'系统总览',exact:true}).waitFor();
 }
+const readKey=randomBytes(32).toString('base64url');
+let unavailable=false,extraRows=false;
+const directoryFixture=createServer(async (req,res)=>{
+ if(req.url!=='/v1/identity/registrations'||req.method!=='POST'||req.headers.authorization!=='Bearer '+readKey||unavailable){res.writeHead(503).end();return;}
+ const chunks=[];for await(const c of req)chunks.push(c);
+ const {search,page:current,applications}=JSON.parse(Buffer.concat(chunks));
+ const names=extraRows?Array.from({length:26},(_,i)=>'Customer '+(i+1)):['River','Maple'];
+ const users=names.map((displayName,i)=>({
+  displayName,subject:'disposable-subject-'+i,registeredAt:'2026-01-01T00:00:00.000Z',
+  maskedEmail:displayName.slice(0,2)+'***@example.test',applications:applications??owner.applications,
+ })).filter(r=>r.displayName.includes(search));
+ res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({issuer:COMPANY_ISSUER,total:users.length,registrations:users.slice((current-1)*25,current*25)}));
+});
+await new Promise(resolve=>directoryFixture.listen(0,'127.0.0.1',resolve));
+process.env.CREDITS_STAFF_DIRECTORY_ORIGIN='http://127.0.0.1:'+directoryFixture.address().port;
+process.env.CREDITS_STAFF_DIRECTORY_TOKEN=readKey;
 try{
  await reset();await registerCompanyApplications(connection);await start();browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1400,height:1000}});page.on('pageerror',e=>errors.push(String(e)));page.on('request',r=>{if(!r.url().startsWith(origin)&&!r.url().startsWith('data:'))externalRequests.push(r.url().split('?')[0]);});page.setDefaultTimeout(10000);await signIn(owner.id,owner.token,true);await signIn(owner.id,owner.token);
  const member={subject:'demo-customer',code:'ABCD0123ABCD0123',source:null,joinedAt:Date.now()};
@@ -201,7 +219,31 @@ try{
  const base=companyApplications[0].priceProductCode;const response=await page.evaluate(async({base,key1,key2})=>{const call=async(path,payload)=>{const r=await fetch('/api/v1/platform/pricing/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});if(!r.ok)throw Error('Fixture API failed '+r.status);return(await r.json()).data;};const price='29.00',draft=await call('versions',{idempotencyKey:key1,productCode:base,label:'Named-owner fixture',billingType:'subscription',unit:'month',price,expectedRevision:0,scenario:{retailPrice:price,salesVolume:'1',monthlyFixedCost:'0',supportMinutes:'1',supportHourlyCost:'60',paymentFixedFee:'0',paymentFeeBps:0,taxReserveBps:0,refundReserveBps:0,targetMarginBps:6000,expenses:[]},validUntil:Date.now()+86400000,evidenceNote:'Explicit synthetic browser fixture costs; not a live company price',terms:{schemaVersion:2,model:'subscription',intervalMonths:1,available:true,trial:{enabled:false,days:0},renewal:'manual'}});await call('products/'+encodeURIComponent(base)+'/publish',{intervalMonths:1,priceVersionId:draft.priceVersionId,expectedPublishedId:null,note:'Partner confirmed fixture publication',idempotencyKey:key2});return draft.priceVersionId;},{base,key1:randomUUID(),key2:randomUUID()});assert.match(response,/^[a-f0-9-]{36}$/);
  await page.getByRole('button',{name:'刷新记录',exact:true}).click();await page.getByRole('cell',{name:'发布价格',exact:false}).waitFor();assert.ok((await page.locator('body').innerText()).includes('¥29.00'));await page.getByLabel('按操作者筛选',{exact:true}).selectOption('second-owner');await page.getByText('共3条',{exact:false}).waitFor();checks.push('Actual price draft/publication appears under the partner with period, amount and independent actor filtering.');
  await page.screenshot({path:'artifacts-owners/original-owner-audit.png',fullPage:true});await app.close();await start();await signIn('second-owner',partner);await page.getByRole('button',{name:'所有者与操作记录',exact:true}).click();await page.getByRole('cell',{name:'发布价格',exact:false}).waitFor();checks.push('Both named owner authority and actual MySQL audit history survive a service restart.');
+ const table=page.getByRole('button',{name:'客户表',exact:true});
+ await table.click();
+ await page.getByText('共 2 位客户',{exact:false}).waitFor();
+ assert.equal(await table.count(),1);
+ assert.equal(await page.getByText('River (Ri***@example.test)',{exact:true}).count(),1);
+ assert.equal(await page.getByText('Maple (Ma***@example.test)',{exact:true}).count(),1);
+ assert.equal(await page.getByText('未开通',{exact:true}).count(),2);
+ await page.getByPlaceholder('按客户名称搜索').fill('River');
+ await page.getByText('共 1 位客户',{exact:false}).waitFor();
+ assert.equal(await page.getByText('Maple (Ma***@example.test)',{exact:true}).count(),0);
+ unavailable=true;
+ const refresh=page.getByRole('button',{name:'刷新',exact:true});
+ await refresh.click();
+ await page.getByText('客户表暂不可用，请刷新重试。',{exact:true}).waitFor();
+ unavailable=false;
+ await refresh.click();
+ await page.getByText('共 1 位客户',{exact:false}).waitFor();
+ extraRows=true;
+ await page.getByPlaceholder('按客户名称搜索').clear();
+ await page.getByText('共 26 位客户',{exact:false}).waitFor();
+ await page.locator('.n-pagination-item').filter({hasText:/^2$/}).click();
+ await page.getByText('Customer 26 (Cu***@example.test)',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'系统总览',exact:true}).click();
+ checks.push('The existing customer table shows free registrations once, searches and recovers from a failed read without provisioning.');
  await checkCompanyOwners();
  const[counts]=await connection.query('select count(*) n from users');assert.equal(Number(counts[0].n),0);assert.deepEqual(errors,[]);assert.deepEqual(externalRequests,[]);passed=true;
 }catch(e){failure='Failed after '+checks.length+' completed checks';throw e;}
-finally{Date.now=realNow;await writeFile('artifacts-owners/report.json',JSON.stringify({status:passed?'passed':'failed',mode:'actual_private_original_vue',checks,errors,externalRequests,failure,identities:'disposable fixtures only',liveOwnerCreated:false},null,2)+'\n');await browser?.close();await app?.close();await db.close();await connection.end();await rm(directory,{recursive:true,force:true});}
+finally{directoryFixture.close();Date.now=realNow;await writeFile('artifacts-owners/report.json',JSON.stringify({status:passed?'passed':'failed',mode:'actual_private_original_vue',checks,errors,externalRequests,failure,identities:'disposable fixtures only',liveOwnerCreated:false},null,2)+'\n');await browser?.close();await app?.close();await db.close();await connection.end();await rm(directory,{recursive:true,force:true});}

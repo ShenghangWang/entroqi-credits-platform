@@ -1,3 +1,4 @@
+import { registrationReader } from './back-office/registrations.js';
 import {companyOwnerIdentity, type OwnerIdentity} from './back-office/company-owner.js';
 import Fastify from 'fastify';
 import type { Database } from './db/pool.js';
@@ -19,7 +20,9 @@ export async function buildStaffApp(db: Database, file: string, identity:OwnerId
       process.env.CREDITS_PRICING_OPERATORS || process.env.CREDITS_AGENT_WORKFLOWS_ENABLED === 'true') {
     throw new Error('Use an isolated staff environment without application or bearer credentials');
   }
-  const source = createOperatorSource([], file);
+  const directoryToken = process.env.CREDITS_STAFF_DIRECTORY_TOKEN;
+  const read = registrationReader(process.env.CREDITS_STAFF_DIRECTORY_ORIGIN, directoryToken);
+  const source = createOperatorSource([], file, directoryToken ? [directoryToken] : []);
   const totp = await configuredStaffTotp(source,identity);
   if (!totp || !totp.enrollmentOrigin || !totp.creatorId) throw new Error('Staff sign-in requires managed MFA and a designated creator');
   const allowed = new Set([totp.enrollmentOrigin, totp.invitationOrigin].filter(Boolean));
@@ -36,6 +39,6 @@ export async function buildStaffApp(db: Database, file: string, identity:OwnerId
       return reply.code(503).send({error:'staff_unavailable'});
     }
   });
-  await registerBackOfficeRoutes(app, db, source, totp, process.env.CREDITS_STAFF_REWARDS_ENABLED === 'true');
+  await registerBackOfficeRoutes(app, db, source, totp, process.env.CREDITS_STAFF_REWARDS_ENABLED === 'true', read);
   return app;
 }

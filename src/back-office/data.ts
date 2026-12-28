@@ -1,3 +1,4 @@
+import type { RegistrationFilter, RegistrationReader } from './registrations.js';
 import type { Database } from '../db/pool.js';
 import { CompanyRegistry, COMPANY_ISSUER } from '../company/registry.js';
 import type { PlatformOperator } from '../company/routes.js';
@@ -23,10 +24,32 @@ export class BackOfficeData {
   async applications(operator: PlatformOperator) {
     return (await new CompanyRegistry(this.db).applications(operator.applications)).map(row => ({ id: row.application, code: row.application, name: row.name, status: row.status, description: 'Entroqi company product' }));
   }
-  async customers(operator: PlatformOperator) {
+  async customerPage(operator: PlatformOperator, read: RegistrationReader, filter: RegistrationFilter) {
+    const { total, registrations } = await read(filter);
+    const financial = registrations.length && !operator.readOnlyReviewer
+      ? await this.customers({ ...operator, applications: filter.applications ?? operator.applications }, registrations.map(row => row.subject))
+      : [];
+    const owner = roleOf(operator) === 'developer' && !operator.readOnlyReviewer;
+    const customerProfiles = registrations.map((row, index) => {
+      // Match only by the exact server-side identity. A name or email is never a key.
+      const finance = financial.find(item => item.matchSubject === row.subject && row.applications.includes(String(item.applicationCode)));
+      const fields = finance ? { ...finance } : {};
+      delete fields.matchSubject;
+      const id = typeof fields.userId === "string" ? fields.userId : `registration-${filter.page}-${index}`;
+      return {
+        ...fields, id, userId: id, role: 'user', applicationCodes: row.applications,
+        applicationCode: row.applications[0] ?? '', displayName: row.displayName,
+        username: owner ? row.maskedEmail : '', status: fields.status ?? 'active',
+        createdAt: row.registeredAt, ...(!operator.readOnlyReviewer ? { hasCreditsAccount: !!finance } : {}),
+      };
+    });
+    return { total, customerProfiles };
+  }
+  async customers(operator: PlatformOperator, subjects?: string[]) {
     const scope = this.scope(operator);
+    const restriction = subjects ? ' and e.subject in (' + subjects.map((_, i) => '$' + (scope.values.length + i + 1)).join(',') + " ) and m.status='active'" : '';
     const balances = operator.readOnlyReviewer ? '' : 'w.total_balance creditsTotalBalance,w.available_balance creditsAvailableBalance,w.currency creditsCurrency,';
-    return (await this.db.query(`select concat(m.application,':',e.user_id) id,m.application applicationCode,cast(e.user_id as char) userId,
+    return (await this.db.query(`select ${subjects ? 'e.subject matchSubject,' : ''}concat(m.application,':',e.user_id) id,m.application applicationCode,cast(e.user_id as char) userId,
       coalesce(u.username,concat('customer-',e.user_id)) username,coalesce(u.username,concat('客户 #',e.user_id)) displayName,
       'user' role,e.user_id creditsUserId,${balances}
       'personal' accountScope,m.status,u.created_at createdAt,
@@ -37,7 +60,7 @@ export class BackOfficeData {
       (select max(ct.created_at) from credit_transactions ct join applications ca on ca.id=ct.application_id where ct.user_id=e.user_id and ca.code=m.application and ct.txn_type='recharge') lastTopUpAt
       from customer_external_identities e join users u on u.id=e.user_id join credit_accounts w on w.id=e.account_id
       join customer_application_memberships m on m.issuer=e.issuer and m.subject=e.subject
-      where ${scope.sql} and m.application in (${operator.applications.map((_, i) => '$' + (i + 2)).join(',')}) order by e.user_id,m.application limit 1000`, scope.values)).rows;
+      where ${scope.sql}${restriction} and m.application in (${operator.applications.map((_, i) => '$' + (i + 2)).join(',')}) order by e.user_id,m.application limit 1000`, [...scope.values, ...subjects ?? []])).rows;
   }
   async overview(operator: PlatformOperator) {
     const scope = this.scope(operator);

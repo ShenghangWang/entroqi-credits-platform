@@ -136,6 +136,7 @@ export interface CreditsApplicationFunction {
 }
 
 export interface CreditsCustomerProfile {
+  hasCreditsAccount?: boolean
   id: string
   applicationCode: string
   applicationCodes?: string[]
@@ -542,6 +543,14 @@ function normalizeCreditsApplicationFunction(
     ...item,
     defaultPoints: parseCreditsNumber(item.defaultPoints),
   }
+}
+
+export async function getCustomerPage(application: string, page: number, search: string, signal: AbortSignal) {
+  const payload = { ...(application === 'all' ? {} : { application }), page, search }
+  const result = await request.post<ApiResponse<{ customerProfiles: CreditsCustomerProfile[]; total: number }>>(
+    '/platform/customers', payload, { signal },
+  )
+  return unwrapApiResponse(result)
 }
 
 export async function getCreditsAdminOverview(): Promise<CreditsAdminOverview> {

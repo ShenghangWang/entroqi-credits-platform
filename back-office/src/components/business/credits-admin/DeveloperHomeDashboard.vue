@@ -135,7 +135,7 @@ const overviewList = computed(() => {
     },
     {
       key: 'customer-accounts',
-      label: '客户数量',
+      label: '积分客户数',
       value: String(dashboardMetrics.value?.customerAccountCount ?? customerProfiles.value.length),
     },
     {

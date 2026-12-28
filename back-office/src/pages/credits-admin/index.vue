@@ -29,6 +29,7 @@ import {
   createPlatformUser,
   deletePlatformUser,
   getCreditsAdminOverview,
+  getCustomerPage,
   getPlatformCustomerLedger,
   getPlatformAdminPolicyOverrides,
   getPlatformDashboard,
@@ -527,7 +528,7 @@ const adminSystemOverviewList = computed(() => {
     },
     {
       key: 'customer-accounts',
-      label: '客户数量',
+      label: '积分客户数',
       value: String(appScoped ? scopedCustomerCount : metrics?.customerAccountCount ?? scopedCustomerCount),
     },
     {
@@ -1308,8 +1309,53 @@ const filteredRegularUserProfiles = computed(() =>
   }),
 )
 
+const customerPage = ref(1)
+const customerTotal = ref<number>()
+const customerRows = ref<CreditsCustomerProfile[]>([])
+const loadingCustomers = ref(false)
+const customerError = ref(false)
+const refreshCustomers = ref(0)
+const companyCustomers = computed(() => authStore.companyCustomers)
+const selectedCustomers = computed(() => isGlobalCustomerChartsVisible() && companyCustomers.value)
+const customerFilter = computed(() => adminCustomerSearchQuery.value.trim())
+watch([selectedCustomers, selectedApplicationCode, customerFilter], () => { customerPage.value = 1 })
+watch([selectedCustomers, selectedApplicationCode, customerFilter, customerPage, refreshCustomers],
+  ([visible, application, search, page], _, onCleanup) => {
+    customerRows.value = []
+    customerTotal.value = undefined
+    customerError.value = false
+    loadingCustomers.value = visible
+    if (!visible) return
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const result = await getCustomerPage(application, page, search, controller.signal)
+        if (controller.signal.aborted) return
+        if (page > 1 && result.total <= (page - 1) * 25) {
+          customerPage.value = 1
+          return
+        }
+        customerRows.value = result.customerProfiles
+        customerTotal.value = result.total
+      } catch {
+        if (!controller.signal.aborted) customerError.value = true
+      } finally {
+        if (!controller.signal.aborted) loadingCustomers.value = false
+      }
+    }, search ? 250 : 0)
+    onCleanup(() => { clearTimeout(timer); controller.abort() })
+  }, { immediate: true })
+const customerPagination = computed(() => companyCustomers.value
+  ? { page: customerPage.value, pageSize: 25, itemCount: customerTotal.value ?? 0, onChange: (page: number) => { customerPage.value = page } }
+  : tablePagination)
+const customerHelp = computed(() => {
+  if (!companyCustomers.value) return searchedRegularUserProfiles.value.length + ' 条积分客户记录'
+  if (customerError.value) return '客户表暂不可用，请刷新重试。'
+  if (customerTotal.value === undefined) return '正在读取客户…'
+  return '共 ' + customerTotal.value + ' 位客户 · 包含免费用户，同一用户只统计一次'
+})
 const searchedRegularUserProfiles = computed(() =>
-  filteredRegularUserProfiles.value.filter((item) =>
+  companyCustomers.value ? customerRows.value : filteredRegularUserProfiles.value.filter((item) =>
     matchesUsernameOrPhone(adminCustomerSearchQuery.value, item.username, item.phone),
   ),
 )
@@ -1795,6 +1841,7 @@ function handleCustomerEditActionSelect(key: string | number, row: CreditsCustom
 }
 
 function renderCustomerCreditsAdjustmentCell(row: CreditsCustomerProfile) {
+  if (row.hasCreditsAccount === false) return '—'
   const canAdjust = canAdjustCustomer(row)
 
   return h(
@@ -1827,6 +1874,7 @@ function renderCustomerActionsCell(
   row: CreditsCustomerProfile,
   options: { includePasswordReset?: boolean } = {},
 ) {
+  if (row.hasCreditsAccount === false) return '—'
   const canViewLedger = canViewCustomerLedger()
   const menuOptions = customerEditDropdownOptions(row, options)
   const canUseEditDropdown = menuOptions.some((item) => !item.disabled)
@@ -2592,7 +2640,7 @@ const customerColumns: DataTableColumns<CreditsCustomerProfile> = [
       if (row.applicationCodes?.length) {
         return formatApplicationList(row.applicationCodes)
       }
-      return formatApplicationDisplayName(row.applicationCode)
+      return row.applicationCode ? formatApplicationDisplayName(row.applicationCode) : '尚未使用应用'
     },
   },
   {
@@ -2600,7 +2648,7 @@ const customerColumns: DataTableColumns<CreditsCustomerProfile> = [
     key: 'displayName',
     minWidth: 180,
     render(row) {
-      return `${row.displayName} (${row.username})`
+      return row.username ? `${row.displayName} (${row.username})` : row.displayName
     },
   },
   {
@@ -2611,7 +2659,12 @@ const customerColumns: DataTableColumns<CreditsCustomerProfile> = [
       return formatEnterpriseAccountRelation(row)
     },
   },
-  { title: '手机号', key: 'phone', width: 140, render(row) { return row.phone ?? '-' } },
+  {
+    title: '注册时间',
+    key: 'createdAt',
+    width: 178,
+    render(row) { return formatDateTime(row.createdAt) },
+  },
   {
     title: '经办人',
     key: 'createdByUserId',
@@ -2625,7 +2678,7 @@ const customerColumns: DataTableColumns<CreditsCustomerProfile> = [
     key: 'creditsAvailableBalance',
     width: 130,
     render(row) {
-      return formatCreditsBalance(row)
+      return row.hasCreditsAccount === false ? '未开通' : formatCreditsBalance(row)
     },
   },
   {
@@ -2633,7 +2686,7 @@ const customerColumns: DataTableColumns<CreditsCustomerProfile> = [
     key: 'depositBalance',
     width: 140,
     render(row) {
-      return formatDepositBalance(row)
+      return row.hasCreditsAccount === false ? '—' : formatDepositBalance(row)
     },
   },
   {
@@ -2648,7 +2701,7 @@ const customerColumns: DataTableColumns<CreditsCustomerProfile> = [
           bordered: false,
           type: row.status === 'active' ? 'success' : 'default',
         },
-        { default: () => row.status },
+        { default: () => row.status === 'active' ? '正常' : row.status },
       )
     },
   },
@@ -2705,12 +2758,15 @@ const developerAdminAuthorizationColumns = computed<DataTableColumns<PlatformAdm
   withPasswordManagementColumn(adminAuthorizationColumns),
 )
 
+const visibleCustomerColumns = computed(() => companyCustomers.value
+  ? customerColumns.filter(column => !('key' in column) || !['enterpriseAccountRole', 'depositBalance', 'createdByUserId'].includes(String(column.key)))
+  : customerColumns)
 const developerCustomerColumns = computed<DataTableColumns<CreditsCustomerProfile>>(() =>
-  withDeveloperCustomerColumns(customerColumns),
+  withDeveloperCustomerColumns(visibleCustomerColumns.value),
 )
 const adminCustomerColumns = computed(() => authStore.isReadOnlyReviewer
   ? customerColumns.filter(column => 'key' in column && ['applicationCode', 'displayName', 'status'].includes(String(column.key)))
-  : customerColumns)
+  : visibleCustomerColumns.value)
 
 const customerLedgerColumns: DataTableColumns<CustomerLedgerTransaction> = [
   {
@@ -3053,29 +3109,31 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
             <div class="admin-collapse-head">
               <span>
                 <strong>客户表</strong>
-                <small>{{ searchedRegularUserProfiles.length }} 条记录；开发者可读取全平台客户余额/流水。</small>
+                <small :role="customerError ? 'alert' : 'status'">{{ customerHelp }}</small>
               </span>
             </div>
             <div class="admin-collapse-body">
-              <div class="customer-insights-grid">
+              <div v-if="filteredRegularUserProfiles.length && !authStore.isReadOnlyReviewer" class="customer-insights-grid">
                 <section class="customer-chart-panel" aria-label="客户积分充值排行">
                   <div class="admin-trend-head">
                     <h2>Top 5 积分充值客户</h2>
                   </div>
                   <div ref="globalCustomerBarChartRef" class="customer-bar-chart" />
                 </section>
-                <section class="customer-chart-panel" aria-label="客户用户类型分布">
+                <section class="customer-chart-panel" aria-label="积分客户类型分布">
                   <div class="admin-trend-head">
-                    <h2>用户类型分布</h2>
+                    <h2>积分客户类型分布</h2>
                   </div>
                   <div ref="globalCustomerPieChartRef" class="customer-pie-chart" />
                 </section>
               </div>
               <div class="admin-table-toolbar">
+                <NButton v-if="companyCustomers" :loading="loadingCustomers" @click="refreshCustomers++">刷新</NButton>
                 <NInput
                   v-model:value="adminCustomerSearchQuery"
                   clearable
-                  placeholder="按 username 或手机号搜索客户"
+                  :placeholder="companyCustomers ? '按客户名称搜索' : '按用户名或手机号搜索客户'"
+                  :maxlength="80"
                   class="admin-table-search"
                 >
                   <template #prefix>
@@ -3085,10 +3143,13 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
               </div>
               <NDataTable
                 :columns="developerCustomerColumns"
+                v-if="!customerError"
                 :data="searchedRegularUserProfiles"
+                :loading="loadingCustomers"
+                :remote="companyCustomers"
                 :bordered="false"
                 :single-line="false"
-                :pagination="tablePagination"
+                :pagination="customerPagination"
               />
             </div>
           </section>
@@ -3167,29 +3228,31 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
             <div class="admin-collapse-head">
               <span>
                 <strong>客户表</strong>
-                <small>{{ searchedRegularUserProfiles.length }} 条记录。{{ authStore.isReadOnlyReviewer ? '仅查看授权应用的客户。' : '公司管理员可读取全部客户余额和流水。' }}</small>
+                <small :role="customerError ? 'alert' : 'status'">{{ customerHelp }}</small>
               </span>
             </div>
             <div class="admin-collapse-body">
-              <div class="customer-insights-grid">
+              <div v-if="filteredRegularUserProfiles.length && !authStore.isReadOnlyReviewer" class="customer-insights-grid">
                 <section class="customer-chart-panel" aria-label="客户积分充值排行">
                   <div class="admin-trend-head">
                     <h2>Top 5 积分充值客户</h2>
                   </div>
                   <div ref="globalCustomerBarChartRef" class="customer-bar-chart" />
                 </section>
-                <section class="customer-chart-panel" aria-label="客户用户类型分布">
+                <section class="customer-chart-panel" aria-label="积分客户类型分布">
                   <div class="admin-trend-head">
-                    <h2>用户类型分布</h2>
+                    <h2>积分客户类型分布</h2>
                   </div>
                   <div ref="globalCustomerPieChartRef" class="customer-pie-chart" />
                 </section>
               </div>
               <div class="admin-table-toolbar">
+                <NButton v-if="companyCustomers" :loading="loadingCustomers" @click="refreshCustomers++">刷新</NButton>
                 <NInput
                   v-model:value="adminCustomerSearchQuery"
                   clearable
-                  placeholder="按 username 或手机号搜索客户"
+                  :placeholder="companyCustomers ? '按客户名称搜索' : '按用户名或手机号搜索客户'"
+                  :maxlength="80"
                   class="admin-table-search"
                 >
                   <template #prefix>
@@ -3199,10 +3262,13 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
               </div>
               <NDataTable
                 :columns="adminCustomerColumns"
+                v-if="!customerError"
                 :data="searchedRegularUserProfiles"
+                :loading="loadingCustomers"
+                :remote="companyCustomers"
                 :bordered="false"
                 :single-line="false"
-                :pagination="tablePagination"
+                :pagination="customerPagination"
               />
             </div>
           </section>

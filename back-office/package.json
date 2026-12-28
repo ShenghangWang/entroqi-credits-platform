@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@iconify/vue": "5.0.1",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "echarts": "6.1.0",
     "naive-ui": "2.44.1",
     "pinia": "3.0.4",

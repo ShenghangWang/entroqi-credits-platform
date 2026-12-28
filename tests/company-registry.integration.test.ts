@@ -62,6 +62,20 @@ it('all three apps share one wallet while memberships, staff data scopes and ser
       expect((await app.inject({ url: '/v1/application?application=foreign', headers: auth(credentials[i]!.token) })).statusCode).toBe(400);
       expect((await customer(i, 'close')).statusCode).toBe(403);
     }
+    const data = new BackOfficeData(db);
+    const registration = { subject, applications: owner.applications, displayName: 'Same Name', registeredAt: new Date().toISOString(), maskedEmail: 'xx***@example.test' };
+    const others = { ...registration, subject: randomUUID() };
+    const page = await data.customerPage(owner, () => Promise.resolve({
+      issuer: COMPANY_ISSUER, total: 2, registrations: [registration, others],
+    }), { page: 1, search: '' });
+    expect(page.customerProfiles).toHaveLength(2);
+    expect(page.customerProfiles[0]).toMatchObject({ hasCreditsAccount: true, applicationCodes: owner.applications });
+    expect(page.customerProfiles[0]).toHaveProperty('creditsAvailableBalance');
+    expect(page.customerProfiles[1]).toMatchObject({ hasCreditsAccount: false });
+    expect(page.customerProfiles[1]).not.toHaveProperty('creditsAvailableBalance');
+    expect(JSON.stringify(page)).not.toContain(subject);
+    expect(JSON.stringify(page)).not.toContain(others.subject);
+    expect(Number((await db.query('select count(*) n from credit_accounts')).rows[0]!.n)).toBe(1);
     const overview = await app.inject({ url: '/v1/platform/data', headers: auth(owner.token) });
     expect(overview.json<{ applications: unknown[] }>().applications).toHaveLength(3);
     const scoped = await app.inject({ url: '/v1/platform/data', headers: auth(aiOnly.token) });

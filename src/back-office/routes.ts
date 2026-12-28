@@ -1,3 +1,4 @@
+import { registrationFilter, type RegistrationReader } from './registrations.js';
 import {ownerEmail, matchesInvitation, matchesOwner} from './company-owner.js';
 import {Benefits} from '../referrals/benefits.js';
 import {DomainError} from '../domain/errors.js';
@@ -31,7 +32,7 @@ const reviewerReads = new Set([
 function reviewerCanUse(request: FastifyRequest) {
   const url = request.routeOptions.url ?? '';
   return request.method === 'GET' && reviewerReads.has(url) || request.method === 'POST' &&
-    (url === '/api/v1/auth/logout' || url === '/api/v1/platform/pricing/calculate');
+    (url === '/api/v1/auth/logout' || url === '/api/v1/platform/customers' || url === '/api/v1/platform/pricing/calculate');
 }
 
 function staffLoginIp(request: LoginRequest) {
@@ -40,11 +41,11 @@ function staffLoginIp(request: LoginRequest) {
     ? forwarded : request.ip;
 }
 
-export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp, staffRewardsEnabled = true) {
+export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp, staffRewardsEnabled = true, registrations?: RegistrationReader) {
   const data = new BackOfficeData(db);
   const verified = new WeakMap<FastifyRequest, PlatformOperator>();
   const sessionFactors = new WeakMap<FastifyRequest, string>();
-  const features = (op: PlatformOperator) => ({ ...backOfficeFeatures(), staffRewardsEnabled, canCreateOwner: Boolean(source.managed && totp?.canInvite(op) && (!totp.identity || op.ownerLogin)) });
+  const features = (op: PlatformOperator) => ({ ...backOfficeFeatures(), companyCustomers: Boolean(totp && registrations), staffRewardsEnabled, canCreateOwner: Boolean(source.managed && totp?.canInvite(op) && (!totp.identity || op.ownerLogin)) });
   const snapshots = new WeakMap<FastifyRequest, PlatformOperator[]>();
   const throttle = new StaffLoginThrottle();
   const caller = (request: FastifyRequest) => verified.get(request);
@@ -197,6 +198,17 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     if (cookie) sessions.delete(hash(cookie).toString('hex'));
     reply.header('Set-Cookie', `${cookieName}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${totp ? '; Secure' : ''}`); return wrap({ success: true });
   });
+  if (registrations && totp) {
+    // POST keeps name searches out of request URLs. This is a read-only operation.
+    app.post('/api/v1/platform/customers', { preHandler: guard, bodyLimit: 1024 }, async (request, reply) => {
+      if (!sameOrigin(request)) return reply.code(403).send({ message: '请从积分后台查看客户。' });
+      const operator = caller(request)!;
+      const filter = registrationFilter(operator, request.body);
+      if (!filter) return reply.code(400).send({ message: '请检查应用、搜索条件与页码。' });
+      try { return wrap(await data.customerPage(operator, registrations, filter)); }
+      catch { return reply.code(503).send({ code: 'CUSTOMERS_UNAVAILABLE', message: '客户表暂不可用，请刷新重试。' }); }
+    });
+  }
   app.get('/api/v1/credits/admin/overview', { preHandler: guard }, (request, reply) => execute(() => data.overview(caller(request)!), reply));
   app.get('/api/v1/platform/dashboard', { preHandler: guard }, (request, reply) => execute(() => data.dashboard(caller(request)!), reply));
   app.get('/api/v1/platform/admin-policy-overrides', { preHandler: guard }, request => wrap({ items: scopedStaff(request).filter(item => item.role === 'admin').map(item => ({ ...operatorUser(item), userId: item.id, developerAllowsCreateUsers: false, effectiveCanCreateUsers: false })) }));
