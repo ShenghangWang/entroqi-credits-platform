@@ -118,6 +118,8 @@ The private service can opt in to published-only reviews separately. Require the
 
 ### Staff membership reporting
 
+Keep chart drawing surfaces within the current panel during a resize, including the frame before the chart library redraws. Keep labels and tooltips readable within the panel.
+
 On the dedicated company staff host keep previous per-app offers, bundles, grant history and their audit events available for investigation. Expose only the all-app membership for new pricing. Reject old catalog changes at the server even for an owner. Standalone installations keep the original catalog workflow. Keep payment activation separate.
 
 Use the existing customer directory for registration counts within the same application filter and staff scope as the customer table. Never infer registered people from the number of wallets, or create a wallet on read. If the directory cannot answer, report that the count is unavailable.

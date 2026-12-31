@@ -273,9 +273,15 @@ try{
  checks.push('Draft review stays available during a publication outage without misreporting a sale state.');
  await page.getByRole('region',{name:'全站会员概览'}).getByText('¥0.00').waitFor();
  assert.equal(await page.getByRole('button',{name:/创建 User|代理商/}).count(),0);
+ await page.locator('.admin-trend-chart canvas').waitFor({state:'attached'});
  await page.setViewportSize({width:375,height:812});
  await page.getByRole('button',{name:'菜单',exact:true}).waitFor();
  assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth&&document.querySelector('.back-office-content').getBoundingClientRect().top<160));
+ // Protect the first frame above and also require the chart to redraw at its real width.
+ await page.waitForFunction(()=>{
+   const host=document.querySelector('.admin-trend-chart');
+   return host?.clientWidth>0 && host.querySelector('canvas')?.clientWidth===host.clientWidth;
+ });
  await page.getByLabel('应用范围').selectOption('simulation');
  await page.getByRole('region',{name:'全站会员概览'}).waitFor({state:'hidden'});
  await page.getByLabel('应用范围').selectOption('all');

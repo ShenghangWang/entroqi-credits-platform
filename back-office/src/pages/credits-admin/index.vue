@@ -604,6 +604,7 @@ function renderDashboardPlanPieChart() {
     color: ['#2f6bff', '#28c7b7', '#f6c343', '#ef7d00', '#7c3aed', '#14b8a6'],
     graphic: { elements: [{ type: 'text', left: 'center', top: 'middle', invisible: data.length > 0, style: { text: '暂无套餐数据', fill: '#94a3b8', fontSize: 13 } }] },
     tooltip: {
+      confine: true,
       trigger: 'item',
       backgroundColor: 'rgba(15, 23, 42, 0.92)',
       borderWidth: 0,
@@ -674,6 +675,7 @@ function renderDashboardTrendChart() {
     animationDuration: 480,
     grid: { left: 12, right: 16, top: 28, bottom: 8, containLabel: true },
     tooltip: {
+      confine: true,
       trigger: 'axis',
       backgroundColor: 'rgba(15, 23, 42, 0.92)',
       borderWidth: 0,
@@ -770,6 +772,7 @@ function renderGlobalCustomerBarChart() {
     color: ['#2f6bff'],
     grid: { left: 16, right: 20, top: 16, bottom: 8, containLabel: true },
     tooltip: {
+      confine: true,
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
       backgroundColor: 'rgba(15, 23, 42, 0.92)',
@@ -846,6 +849,7 @@ function renderGlobalCustomerPieChart() {
     animationDuration: 480,
     color: ['#18b77d', '#f59e0b', '#94a3b8'],
     tooltip: {
+      confine: true,
       trigger: 'item',
       backgroundColor: 'rgba(15, 23, 42, 0.92)',
       borderWidth: 0,
@@ -907,6 +911,7 @@ function renderGlobalLedgerConsumerBarChart() {
     color: ['#2f6bff'],
     grid: { left: 16, right: 20, top: 16, bottom: 8, containLabel: true },
     tooltip: {
+      confine: true,
       trigger: 'axis',
       axisPointer: { type: 'shadow' },
       backgroundColor: 'rgba(15, 23, 42, 0.92)',
@@ -993,6 +998,7 @@ function renderGlobalFunctionUsagePieChart() {
     animationDuration: 480,
     color: ['#2f6bff', '#27c4b9', '#f7c948', '#f97316', '#8b5cf6'],
     tooltip: {
+      confine: true,
       trigger: 'item',
       backgroundColor: 'rgba(15, 23, 42, 0.92)',
       borderWidth: 0,
@@ -3914,6 +3920,9 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
 .customer-pie-chart,
 .ledger-bar-chart,
 .ledger-pie-chart {
+  /* The canvas still has its previous pixel width until ECharts redraws. */
+  min-width: 0;
+  overflow: clip;
   width: 100%;
 }
 
