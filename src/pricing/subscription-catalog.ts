@@ -6,7 +6,13 @@ export class SubscriptionCatalog {
   private catalog:PricingCatalog;
   constructor(private db:Database,private now=Date.now){this.catalog=new PricingCatalog(db,now);}
   async history(productCode:string){
-    return {productCode,plans:await Promise.all(subscriptionPeriods.map(async period=>{const p=planDefinition(productCode,period.months);return {...p,history:await this.catalog.history(p.planCode)};}))};
+    // The staff endpoint already loads products in parallel. Keep one read in flight per product.
+    const plans=[];
+    for(const period of subscriptionPeriods){
+      const plan=planDefinition(productCode,period.months);
+      plans.push({...plan,history:await this.catalog.history(plan.planCode)});
+    }
+    return {productCode,plans};
   }
   async createDraft(actor:string,key:string,input:DraftPrice){
     const terms=validateSubscriptionTerms(input.terms),plan=planDefinition(input.productCode,terms.intervalMonths);

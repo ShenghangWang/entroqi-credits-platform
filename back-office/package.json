@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@iconify/vue": "5.0.1",
-    "axios": "1.21.0",
+    "axios": "1.22.0",
     "echarts": "6.1.0",
     "naive-ui": "2.44.1",
     "pinia": "3.0.4",
@@ -22,7 +22,7 @@
     "@vitejs/plugin-vue": "6.0.7",
     "sass": "1.100.0",
     "typescript": "5.9.3",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vue-tsc": "3.3.2"
   }
 }

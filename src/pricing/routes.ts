@@ -1,3 +1,5 @@
+import { membershipDraftKey } from "./membership-drafts.js";
+import { publicationKey } from "./membership-publication.js";
 import { canonicalProduct,subscriptionPlan } from './subscription-terms.js';
 import { SubscriptionCatalog } from './subscription-catalog.js';
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -24,7 +26,8 @@ export function parsePricingOperators(raw: string): PricingOperator[] {
   }
   return input as PricingOperator[];
 }
-export function registerPricingRoutes(app: FastifyInstance, db: Database, operators: PricingOperator[], credentials: CatalogCredential[]) {
+export function registerPricingRoutes(app: FastifyInstance, db: Database, operators: PricingOperator[], credentials: CatalogCredential[], membershipOnly=false) {
+  const internal = (code:string) => code === membershipDraftKey || code === publicationKey;
   const checked = parsePricingOperators(JSON.stringify(operators));
   if (checked.some(o => credentials.some(c => c.token === o.token))) throw new Error("Pricing operator credentials must be separate from application credentials");
   const catalog = new PricingCatalog(db),subscriptions=new SubscriptionCatalog(db);
@@ -39,6 +42,7 @@ export function registerPricingRoutes(app: FastifyInstance, db: Database, operat
     if (!who) return reply.code(401).send({ error: "unauthorized" });
     const product = (request.params as { productCode?: string })?.productCode ?? (request.body as { productCode?: string })?.productCode;
     if (product !== undefined && typeof product !== "string") return reply.code(400).send({ error: "bad_request" });
+    if (product && internal(product)) return reply.code(403).send({error:'forbidden'});
     if (permission!=='read' && product!==undefined && (canonicalProduct(product)||subscriptionPlan(product))) return reply.code(403).send({error:'use_scoped_subscription_console'});
     if (!who.permissions.includes(permission) || product !== undefined && !who.applications.includes(pricingApplication(product))) return reply.code(403).send({ error: "forbidden" });
   };
@@ -68,13 +72,13 @@ export function registerPricingRoutes(app: FastifyInstance, db: Database, operat
     if (typeof header !== "string" || !/^Bearer [A-Za-z0-9_-]{43,128}$/.test(header)) return reply.code(401).send({ error: "unauthorized" });
     const client = credentials.find(c => timingSafeEqual(digest(c.token), digest(header.slice(7))));
     if (!client) return reply.code(401).send({ error: "unauthorized" });
-    if (!client.permissions.includes("catalog") || client.application !== pricingApplication(request.params.productCode)) return reply.code(403).send({ error: "forbidden" });
+    if (membershipOnly || internal(request.params.productCode) || !client.permissions.includes("catalog") || client.application !== pricingApplication(request.params.productCode)) return reply.code(403).send({ error: "forbidden" });
   } }, (request, reply) => execute(() => canonicalProduct(request.params.productCode)?subscriptions.offers(request.params.productCode):catalog.published(request.params.productCode), reply));
   app.get<{ Params: { productCode: string } }>("/v1/offers/:productCode", { onRequest: async (request, reply) => {
     const header = request.headers.authorization;
     if (typeof header !== "string" || !/^Bearer [A-Za-z0-9_-]{43,128}$/.test(header)) return reply.code(401).send({ error: "unauthorized" });
     const client = credentials.find(c => timingSafeEqual(digest(c.token), digest(header.slice(7))));
     if (!client) return reply.code(401).send({ error: "unauthorized" });
-    if (!client.permissions.includes("catalog") || client.application !== pricingApplication(request.params.productCode)) return reply.code(403).send({ error: "forbidden" });
+    if (membershipOnly || internal(request.params.productCode) || !client.permissions.includes("catalog") || client.application !== pricingApplication(request.params.productCode)) return reply.code(403).send({ error: "forbidden" });
   } }, (request, reply) => execute(() => canonicalProduct(request.params.productCode)?subscriptions.offers(request.params.productCode):catalog.offer(request.params.productCode), reply));
 }

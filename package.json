@@ -28,15 +28,17 @@
     "node": ">=20.11.0"
   },
   "dependencies": {
-    "@fastify/swagger": "^9.5.1",
-    "@fastify/swagger-ui": "6.1.2",
     "dotenv": "^16.5.0",
     "fastify": "5.12.7",
-    "mysql2": "3.23.1",
+    "mysql2": "3.27.0",
     "qrcode": "^1.5.4",
-    "decimal.js": "10.6.0"
+    "decimal.js": "10.6.0",
+    "alipay-sdk": "4.14.0",
+    "otpauth": "9.4.1"
   },
   "devDependencies": {
+    "@fastify/swagger": "^9.5.1",
+    "@fastify/swagger-ui": "6.1.2",
     "@eslint/js": "^9.27.0",
     "@types/node": "^22.15.21",
     "@types/qrcode": "^1.5.6",
@@ -49,7 +51,7 @@
   },
   "overrides": {
     "@fastify/static": {
-      "glob": "14.0.2"
+      "glob": "15.0.20"
     }
   }
 }

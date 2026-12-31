@@ -1,3 +1,5 @@
+import { giftTerm,recordBudget,usagePolicyRevision } from '../referrals/benefits.js';
+import { applyReferrals, postReferrals } from '../referrals/settlement.js';
 import { createHash,randomUUID } from 'node:crypto';
 import type { Database, DatabaseClient } from '../db/pool.js';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../domain/errors.js';
@@ -12,7 +14,14 @@ export interface QuoteSnapshot extends Record<string,unknown> {
  quoteId:string; application:string; issuer:string; subject:string; productCode:string; priceVersionId:string;
  amountMinor:string; currency:'CNY'; label:string; terms:OfferTerms; requestedVersion:string;
  createdAt:number; expiresAt:number; checkoutAvailable:false;
+ usagePolicyRevision?:number;
  planCode?:string; periodStart?:number|null; periodEnd?:number|null; calendarAnchorDay?:number; bundleQuoteId?:string;
+}
+// Product integrations use strict receipt schemas. Keep internal funding metadata private.
+export function productQuote(snapshot:QuoteSnapshot){
+ const receipt={...snapshot};
+ delete receipt.usagePolicyRevision;
+ return receipt;
 }
 export interface TrialSnapshot extends Record<string,unknown>{application:string;priceVersionId:string;version:string;startedAt:number;expiresAt:number;terms:OfferTerms}
 interface GrantSnapshot extends QuoteSnapshot {grantId:string;paidAt:number;periodStart:number|null;periodEnd:number|null}
@@ -41,6 +50,9 @@ export class CommercialService {
    await active(client,who);
    const existing=(await client.query<{snapshot:string|TrialSnapshot}>('select snapshot from commercial_trials where application=$1 and issuer=$2 and subject=$3 for update',[who.application,who.issuer,who.subject])).rows[0];
    if(existing)return {...json(existing.snapshot),replayed:true};
+   // A prior purchase (including a refunded bundle line) ends introductory eligibility for this app.
+   const paid=await client.query('select g.id from commercial_grants g join commercial_quotes q on q.id=g.quote_id where q.application=$1 and q.issuer=$2 and q.subject=$3 limit 1 for share',[who.application,who.issuer,who.subject]);
+   if(paid.rows.length)throw new ForbiddenError('The introductory trial is only available before the first purchase');
    const offer=await this.current(client,who,expectedPriceVersion);
    if(!offer.terms.trial.enabled)throw new ForbiddenError('This subscription has no free trial');
    const startedAt=this.now(),expiresAt=startedAt+offer.terms.trial.days*86400000;
@@ -55,7 +67,7 @@ export class CommercialService {
   });
  }
  /** Internal aggregate coordinator only; not a browser or provider entry point. */
- async quoteInTransaction(client:DatabaseClient,who:CommercialPrincipal,requestedVersion:string,expectedPriceVersion:string,key:string,bundle?:{id:string}){
+ async quoteInTransaction(client:DatabaseClient,who:CommercialPrincipal,requestedVersion:string,expectedPriceVersion:string,key:string,bundle?:{id:string},reservedQuoteId?:string){
   version(requestedVersion);principal(who);
    if(!bundle)await active(client,who);else {
     const customer=await client.query(`select e.user_id from customer_external_identities e join users u on u.id=e.user_id where e.issuer=$1 and e.subject=$2 and u.status='active' for update`,[who.issuer,who.subject]);
@@ -70,24 +82,41 @@ export class CommercialService {
    const paid=(await client.query<{period_end:number;calendar_anchor_day:number}>(`select s.period_end,s.calendar_anchor_day from commercial_subscription_terms s join commercial_grants g on g.id=s.grant_id where s.application=$1 and s.issuer=$2 and s.subject=$3 and g.status='active' and s.period_end>$4 order by s.period_end desc limit 1 for update`,[who.application,who.issuer,who.subject,this.now()])).rows[0];
    const legacy=(await client.query<{snapshot:string|GrantSnapshot}>(`select g.snapshot from commercial_grants g join commercial_quotes q on q.id=g.quote_id where q.application=$1 and q.issuer=$2 and q.subject=$3 and g.status='active' and JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.terms.model'))='monthly' and cast(JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.periodEnd')) as unsigned)>$4 order by cast(JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.periodEnd')) as unsigned) desc limit 1 for update`,[who.application,who.issuer,who.subject,this.now()])).rows[0];
    const old=legacy?json(legacy.snapshot):null;
-   const periodStart=Math.max(this.now(),Number(paid?.period_end??0),old?.periodEnd??0);
-   const calendarAnchorDay=paid&&periodStart===Number(paid.period_end)?Number(paid.calendar_anchor_day):old&&periodStart===old.periodEnd?new Date(old.periodStart!).getUTCDate():new Date(periodStart).getUTCDate();
+   const gift=await giftTerm(client,who.subject,who.application,this.now());
+   const periodStart=Math.max(this.now(),Number(paid?.period_end??0),old?.periodEnd??0,gift?.periodEnd??0);
+   const calendarAnchorDay=gift?.periodEnd===periodStart?gift.anchor:paid&&periodStart===Number(paid.period_end)?Number(paid.calendar_anchor_day):old&&periodStart===old.periodEnd?new Date(old.periodStart!).getUTCDate():new Date(periodStart).getUTCDate();
    const periodEnd=calendarPeriodEnd(periodStart,offer.terms.intervalMonths,calendarAnchorDay);
-   const snapshot:QuoteSnapshot={quoteId:randomUUID(),...(bundle?{bundleQuoteId:bundle.id}:{}),...who,productCode:offer.base,planCode:offer.productCode,priceVersionId:offer.priceVersionId,amountMinor:offer.amountMinor,currency:'CNY',label:offer.label,terms:offer.terms,requestedVersion,createdAt:this.now(),expiresAt:Math.min(this.now()+900000,offer.validUntil),periodStart,periodEnd,calendarAnchorDay,checkoutAvailable:false};
+   const revision=await usagePolicyRevision(client,who.application);
+   const snapshot:QuoteSnapshot={usagePolicyRevision:revision,quoteId:reservedQuoteId ?? randomUUID(),...(bundle?{bundleQuoteId:bundle.id}:{}),...who,productCode:offer.base,planCode:offer.productCode,priceVersionId:offer.priceVersionId,amountMinor:offer.amountMinor,currency:'CNY',label:offer.label,terms:offer.terms,requestedVersion,createdAt:this.now(),expiresAt:Math.min(this.now()+900000,offer.validUntil),periodStart,periodEnd,calendarAnchorDay,checkoutAvailable:false};
+   if(!bundle && !reservedQuoteId){
+     const applied=await applyReferrals(client,who.subject,snapshot.quoteId,snapshot.createdAt,snapshot.expiresAt,offer.terms.intervalMonths,[snapshot],periodStart,calendarAnchorDay);
+     if(applied)Object.assign(snapshot,{referral:applied.referral,amountMinor:applied.allocation.amountMinor});
+   }
    await client.query('insert into commercial_quotes(id,application,issuer,subject,price_version_id,snapshot,expires_at) values($1,$2,$3,$4,$5,$6,$7)',[snapshot.quoteId,who.application,who.issuer,who.subject,offer.priceVersionId,snapshot,snapshot.expiresAt]);
    await client.query('update pricing_actions set response=$1 where actor_id=$2 and idempotency_key=$3',[snapshot,actor,key]);return snapshot;
  }
  async access(who:CommercialPrincipal,requestedVersion:string){
   version(requestedVersion);
   return this.db.withTransaction(async client=>{
-   await active(client,who);const now=this.now();
+   principal(who);
+   const now=this.now();
+   const complimentary=await giftTerm(client,who.subject,who.application,now,true);
+   if(complimentary){
+     const registration=await client.query(`select m.subject from referral_members m
+       left join customer_external_identities e on e.subject=m.subject and e.issuer=$2
+       left join users u on u.id=e.user_id
+       left join customer_application_memberships a on a.subject=m.subject and a.issuer=$2 and a.application=$3
+       where m.subject=$1 and m.closed=0 and (e.subject is null or u.status='active')
+       and (a.subject is null or a.status='active') for share`,[who.subject,who.issuer,who.application]);
+     if(!registration.rows.length)throw new ForbiddenError('Inactive gift recipient');
+   }else await active(client,who);
    const trials=await client.query<{snapshot:string|TrialSnapshot}>('select snapshot from commercial_trials where application=$1 and issuer=$2 and subject=$3',[who.application,who.issuer,who.subject]);
    const current=(await client.query<{snapshot:string|GrantSnapshot}>(`select g.snapshot from commercial_subscription_terms s join commercial_grants g on g.id=s.grant_id where s.application=$1 and s.issuer=$2 and s.subject=$3 and g.status='active' and s.period_start<=$4 and $4<s.period_end order by s.period_end desc limit 1`,[who.application,who.issuer,who.subject,now])).rows[0];
    // Historical paid rights remain readable; no new version-license sale path.
    const historical=current?null:(await client.query<{snapshot:string|GrantSnapshot}>(`select g.snapshot from commercial_grants g join commercial_quotes q on q.id=g.quote_id where q.application=$1 and q.issuer=$2 and q.subject=$3 and g.status='active' and ((JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.terms.model'))='version_license' and JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.terms.licensedVersion'))=$4) or (JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.terms.model'))='monthly' and cast(JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.periodStart')) as unsigned)<=$5 and $5<cast(JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.periodEnd')) as unsigned))) order by g.created_at desc limit 1`,[who.application,who.issuer,who.subject,requestedVersion,now])).rows[0];
    const found=current??historical,grant=found?json(found.snapshot):null,trial=trials.rows[0]?json(trials.rows[0].snapshot):null;
    const trialActive=Boolean(trial&&(trial.terms.schemaVersion===2||trial.version===requestedVersion)&&trial.startedAt<=now&&now<trial.expiresAt);
-   return {application:who.application,version:requestedVersion,entitled:Boolean(grant)||trialActive,basis:grant?'paid':trialActive?'trial':'none',grant:grant?{grantId:grant.grantId,priceVersionId:grant.priceVersionId,terms:grant.terms,periodStart:grant.periodStart,periodEnd:grant.periodEnd}:null,trial,checkoutAvailable:false as const};
+   return {application:who.application,version:requestedVersion,...(complimentary?{complimentary}:{}),entitled:Boolean(grant||complimentary)||trialActive,basis:grant?'paid':complimentary?'complimentary':trialActive?'trial':'none',grant:grant?{grantId:grant.grantId,priceVersionId:grant.priceVersionId,terms:grant.terms,periodStart:grant.periodStart,periodEnd:grant.periodEnd}:null,trial,checkoutAvailable:false as const};
   });
  }
 }
@@ -135,7 +164,8 @@ export class VerifiedSettlementWriter {
     if(!Number.isSafeInteger(quote.periodStart)||!Number.isSafeInteger(quote.periodEnd)||proof.periodStart!==quote.periodStart||proof.periodEnd!==quote.periodEnd||calendarPeriodEnd(quote.periodStart!,terms.intervalMonths,quote.calendarAnchorDay)!==quote.periodEnd)throw new BadRequestError('Payment coverage must match the accepted calendar period');
     if(!current&&proof.state==='paid'){
      const overlap=await client.query(`select s.grant_id from commercial_subscription_terms s join commercial_grants g on g.id=s.grant_id where s.application=$1 and s.issuer=$2 and s.subject=$3 and g.status='active' and s.period_start<$4 and $5<s.period_end limit 1 for update`,[quote.application,quote.issuer,quote.subject,quote.periodEnd,quote.periodStart]);
-     if(overlap.rows.length)throw new ConflictError('Purchased coverage overlaps; reconciliation required');
+     const giftOverlap=await client.query("select id from benefit_terms where application=$1 and subject=$2 and kind='complimentary' and starts<$3 and ends>$4 and revoked=0 for update",[quote.application,quote.subject,quote.periodEnd,quote.periodStart]);
+     if(overlap.rows.length||giftOverlap.rows.length)throw new ConflictError('Purchased coverage overlaps; reconciliation required');
     }
    }
    const grantId=current?.id??randomUUID(),status=current?.status==='refunded'||proof.state==='refunded'?'refunded':'active';
@@ -146,6 +176,8 @@ export class VerifiedSettlementWriter {
     const terms=quote.terms as SubscriptionTerms;
     await client.query('insert into commercial_subscription_terms(grant_id,application,issuer,subject,price_version_id,interval_months,amount_minor,currency,period_start,period_end,calendar_anchor_day) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',[grantId,quote.application,quote.issuer,quote.subject,quote.priceVersionId,terms.intervalMonths,quote.amountMinor,'CNY',quote.periodStart,quote.periodEnd,quote.calendarAnchorDay]);
    }
+   await recordBudget(client,quote,grantId,status,!!current);
+   if(!bundleQuoteId)await postReferrals(client,quote.quoteId,quote.amountMinor,status,proof.paidAt,proof.provider);
    const response={grantId,status,quoteId:quote.quoteId};await client.query('update commercial_payment_events set response=$1 where provider=$2 and event_id=$3',[response,proof.provider,proof.eventId]);return response;
  }
 }

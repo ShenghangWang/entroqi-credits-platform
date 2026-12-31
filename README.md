@@ -20,6 +20,10 @@ Entroqi maintainers start company work with the [Entroqi master guide](https://g
 
 The library labels historical host-app plans and dated implementation sequences. They preserve policy/provenance but do not independently schedule new work or prove current activation. Scope/state/commands/evidence have separate owners; update them in place rather than creating another launch queue.
 
+## Company operations
+
+Start with [daily operations](docs/company-console.md#daily-operations) for the customer list, orders, refund requests and staff controls. The company candidate sells a single entitlement with four prepaid terms. Use [the activation checklist](docs/first-web-release-readiness.md) before any sale. Keep original per-product contracts for support and previously issued rights. The earlier single-product payment scenario is on hold.
+
 ## Existing boundaries to retain
 
 Company identity remains the sole customer signup/password authority. Credits owns scoped financial identity, wallets, immutable offers/quotes/contracts, receipts/refunds and audit. Product data/roles and app-specific paid rights remain separate. Registration never imports another organization's users/data or creates purchase proof. Use the established company registry, original console and per-product adapters; do not build another account store, wallet-based unlock or replacement console.

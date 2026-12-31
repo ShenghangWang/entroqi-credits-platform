@@ -1,7 +1,7 @@
 import { it, expect } from 'vitest';
 import { buildPrivateApp } from '../src/private-api.js';
 import type { Database } from '../src/db/pool.js';
-import { canCreateAccountFromSnapshot, defaultAccountCreationPolicySnapshot } from '../src/back-office/account-creation-policy.js';
+import { parsePlatformOperators } from '../src/back-office/operators.js';
 const service = { token: 's'.repeat(43), application: 'simulation', issuer: 'staff-fixture', onboarding: 'self_service' as const, permissions: ['catalog' as const] };
 const db: Database = { query: () => Promise.reject(new Error('No financial query expected')), withTransaction: () => Promise.reject(new Error('No write expected')), close: () => Promise.resolve() };
 const owner = { id: 'owner', token: 'o'.repeat(43), applications: ['simulation'] };
@@ -15,24 +15,26 @@ it('exchanges operator credentials for HttpOnly sessions and rejects role forger
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { origin }, payload });
     expect(login.statusCode).toBe(200); expect(login.json()).toMatchObject({ data: { userInfo: { role: 'developer' } } });
     expect(login.body).not.toContain(owner.token);
+    expect(login.body).not.toMatch(/agent|代理/i);
     const setCookie = String(login.headers['set-cookie']); expect(setCookie).toContain('HttpOnly'); expect(setCookie).toContain('SameSite=Strict');
     const cookie = setCookie.split(';')[0]!;
+    for(const retired of ['agents','agent/overview','agent/transactions','commission-policy','agent-policy-overrides','settlement-applications']){
+      const response=await app.inject({url:'/api/v1/platform/'+retired,headers:{cookie}});
+      expect(response.statusCode).toBe(404);
+    }
     expect((await app.inject({ url: '/api/v1/auth/me', headers: { cookie } })).statusCode).toBe(200);
     expect((await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers: { cookie, origin: 'http://untrusted.example' } })).statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers: { cookie, origin } })).statusCode).toBe(200);
     expect((await app.inject({ url: '/api/v1/auth/me', headers: { cookie } })).statusCode).toBe(401);
   } finally { await app.close(); }
 });
-it('preserves original optional account-creation policy while ordinary users cannot become back-office operators', () => {
-  expect(canCreateAccountFromSnapshot('developer', 'admin', defaultAccountCreationPolicySnapshot).allowed).toBe(true);
-  expect(canCreateAccountFromSnapshot('enterprise', 'admin', defaultAccountCreationPolicySnapshot).allowed).toBe(false);
-  expect(canCreateAccountFromSnapshot('agent', 'user', { ...defaultAccountCreationPolicySnapshot, developer_allows_agent_create_users: false }).allowed).toBe(false);
-});
-it('an agent credential cannot use the broad staff data API and agent login is off unless explicitly enabled', async () => {
+it('rejects retired sales credentials in both configuration and sign-in', async () => {
   const agent = { id: 'optional-agent', token: 'a'.repeat(43), applications: ['simulation'], role: 'agent' as const, subject: 'verified-fixture-subject' };
-  const app = await buildPrivateApp(db, [service], [], [agent]);
+  expect(()=>parsePlatformOperators(JSON.stringify([agent]))).toThrow('Invalid platform operator');
+  await expect(buildPrivateApp(db,[service],[],[agent as unknown as typeof owner])).rejects.toThrow('Invalid platform operator');
+  const app = await buildPrivateApp(db,[service],[],[owner]);
   try {
-    expect((await app.inject({ url: '/v1/platform/data', headers: { authorization: 'Bearer ' + agent.token } })).statusCode).toBe(403);
+    expect((await app.inject({ url: '/v1/platform/data', headers: { authorization: 'Bearer ' + agent.token } })).statusCode).toBe(401);
     expect((await app.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { origin: 'http://127.0.0.1:3100' }, payload: { username: agent.id, password: agent.token } })).statusCode).toBe(401);
   } finally { await app.close(); }
 });

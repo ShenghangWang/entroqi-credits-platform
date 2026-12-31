@@ -8,7 +8,7 @@ import { buildPrivateApp, type ServiceCredential } from '../src/private-api.js';
 import { CompanyRegistry, companyApplications, COMPANY_ISSUER } from '../src/company/registry.js';
 import { SubscriptionCatalog } from '../src/pricing/subscription-catalog.js';
 import { scenario } from './pricing-fixtures.js';
-import type { BackOfficeData } from '../src/back-office/data.js';
+import { BackOfficeData } from '../src/back-office/data.js';
 
 const require = createRequire(import.meta.url);
 const { registerCompanyApplications } = require('../scripts/register-company-apps.cjs') as { registerCompanyApplications: (connection: Connection) => Promise<unknown> };
@@ -62,6 +62,20 @@ it('all three apps share one wallet while memberships, staff data scopes and ser
       expect((await app.inject({ url: '/v1/application?application=foreign', headers: auth(credentials[i]!.token) })).statusCode).toBe(400);
       expect((await customer(i, 'close')).statusCode).toBe(403);
     }
+    const data = new BackOfficeData(db);
+    const registration = { subject, applications: owner.applications, displayName: 'Same Name', registeredAt: new Date().toISOString(), maskedEmail: 'xx***@example.test' };
+    const others = { ...registration, subject: randomUUID() };
+    const page = await data.customerPage(owner, () => Promise.resolve({
+      issuer: COMPANY_ISSUER, total: 2, registrations: [registration, others],
+    }), { page: 1, search: '' });
+    expect(page.customerProfiles).toHaveLength(2);
+    expect(page.customerProfiles[0]).toMatchObject({ hasCreditsAccount: true, applicationCodes: owner.applications });
+    expect(page.customerProfiles[0]).toHaveProperty('creditsAvailableBalance');
+    expect(page.customerProfiles[1]).toMatchObject({ hasCreditsAccount: false });
+    expect(page.customerProfiles[1]).not.toHaveProperty('creditsAvailableBalance');
+    expect(JSON.stringify(page)).not.toContain(subject);
+    expect(JSON.stringify(page)).not.toContain(others.subject);
+    expect(Number((await db.query('select count(*) n from credit_accounts')).rows[0]!.n)).toBe(1);
     const overview = await app.inject({ url: '/v1/platform/data', headers: auth(owner.token) });
     expect(overview.json<{ applications: unknown[] }>().applications).toHaveLength(3);
     const scoped = await app.inject({ url: '/v1/platform/data', headers: auth(aiOnly.token) });
@@ -117,6 +131,8 @@ it('feeds the original full console real scoped totals, chart events, customer s
     expect(all.json()).toMatchObject({ data: { metrics: { platformApplicationCount: 3, todayRechargedCredits: 140, todayConsumedCredits: 25 } } });
     const ai = (await app.inject({ url: '/api/v1/platform/dashboard', headers: aiHeaders })).json<{ data: Awaited<ReturnType<BackOfficeData['dashboard']>> }>();
     expect(ai.data.metrics).toMatchObject({ platformApplicationCount: 1, todayRechargedCredits: 100, todayConsumedCredits: 25 });
+    expect(Object.keys(ai.data.metrics.creditCustomersByApplication)).toEqual(['atlas-ai']);
+    expect(ai.data.metrics.creditCustomersByApplication['atlas-ai']).toBeGreaterThan(0);
     expect(ai.data.trends.every(event => event.applicationCode === 'atlas-ai')).toBe(true);
     expect(ai.data.trends).toHaveLength(2); // Freeze never doubles consumption.
     const overview = await app.inject({ url: '/api/v1/credits/admin/overview', headers: aiHeaders });
@@ -133,5 +149,18 @@ it('feeds the original full console real scoped totals, chart events, customer s
     expect(Number(ledgerData.transactionInsights.functionUsageDistribution[0]!.usageCount)).toBe(1);
     expect((await app.inject({ url: '/api/v1/platform/transactions?applicationCode=simulation', headers: aiHeaders })).statusCode).toBe(400);
     expect((await app.inject({ method: 'POST', url: '/api/v1/platform/users', headers: { ...allHeaders, origin: 'http://127.0.0.1:3100' }, payload: {} })).statusCode).toBe(409);
+
+    const reviewer = { ...aiOnly, role: 'admin' as const, readOnlyReviewer: true as const };
+    const reporting = new BackOfficeData(db);
+    const review = await reporting.overview(reviewer);
+    expect(review.applications.map(row => row.code)).toEqual(['atlas-ai']);
+    expect(review.creditAccounts).toEqual([]);
+    expect(review.customerProfiles.find(row => row.userId === customer.customerId)).not.toHaveProperty('creditsAvailableBalance');
+    expect(review.recentTransactions).toHaveLength(3);
+    for (const transaction of review.recentTransactions) {
+      expect(transaction).toHaveProperty('applicationCode', 'atlas-ai');
+      expect(transaction).not.toHaveProperty('balanceBefore');
+      expect(transaction).not.toHaveProperty('balanceAfter');
+    }
   } finally { await app.close(); }
 });
