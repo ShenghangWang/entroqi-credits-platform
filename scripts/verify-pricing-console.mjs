@@ -34,9 +34,12 @@ try{
   assert.deepEqual(await overview.locator('article strong').allTextContents(),['月付','年付']);
   assert.deepEqual(await overview.locator('article b').allTextContents(),['¥20.00','¥19.00']);
   assert.deepEqual(await overview.locator('article > span').allTextContents(),['一次预付 ¥20.00','一次预付 ¥228.00']);
-  assert.deepEqual(await overview.locator('article > small').allTextContents(),['受邀首付 ¥16.00 · 首月 ¥16.00','受邀首付 ¥224.20 · 首月 ¥15.20']);
+  assert.deepEqual(await overview.locator('article > small').allTextContents(),['受邀首付 ¥16.00','受邀首付 ¥224.20 · 首月 ¥15.20']);
   assert.deepEqual(await overview.locator('.reward-rules strong').allTextContents(),['开启 · 20%','关闭 · 15%','默认仅站内抵扣','人工审核']);
   assert.doesNotMatch(await overview.innerText(),/两年付|可购买|¥49/);
+  assert.ok(await overview.locator('.terms').evaluate(row=>
+    Math.abs(row.lastElementChild.getBoundingClientRect().right-row.getBoundingClientRect().right)<2
+  ),'The two current offers must span the entire row');
   await page.screenshot({path:'artifacts-pricing/membership-default.png'});
   const discount=membershipPanel.getByLabel('启用受邀人首购首月优惠');
   await discount.uncheck();

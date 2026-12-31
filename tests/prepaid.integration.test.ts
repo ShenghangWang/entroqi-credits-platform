@@ -256,6 +256,26 @@ it("requires reviewed, versioned consent and a qualifying direct first payment i
     await expect(spendLedger.cancellation(active,spendId,randomUUID(),{...full,returnedMinor:2000})).rejects.toThrow();
     expect(await spendLedger.cancellation(active,spendId,randomUUID(),{...full,returnedMinor:1700})).toMatchObject({dueMinor:0});
     expect(await profile()).toMatchObject({availableMinor:"300",prepaid:{canWithdraw:false}});
+    // A stopped term with money still due must display the same freeze in
+    // the queue and customer balance as the staff approval enforces.
+    const order=renewed.quote.id, buyer=who(b.subject);
+    await later.run(buyer,{...confirmation,id:order,digest:renewed.digest});
+    await spendLedger.record(buyer,{...spent,id:order,amountMinor:2000,reference:randomUUID()});
+    const {start,end}=renewed.quote.term;
+    const half=(start+end)/2;
+    const exit={requestedAt:half,terminatedAt:half,cause:"provider" as const,returnedMinor:0};
+    const returns=new PrepaidLedger(db,()=>end+1);
+    const awards=new InstallmentReview(db,()=>end+1);
+    const award={...release,id:order,amountMinor:"150",reference:"half-review"};
+    const status=async()=> (await awards.list()).rows.find(r=>r.id===order);
+    expect(await returns.cancellation(buyer,order,randomUUID(),exit)).toMatchObject({dueMinor:1000});
+    expect(await status()).toMatchObject({amountMinor:"150",frozen:1});
+    expect(await profile()).toMatchObject({refundMinor:"150",availableMinor:"300"});
+    await expect(awards.approve(owner,award)).rejects.toThrow();
+    expect(await returns.cancellation(buyer,order,randomUUID(),{...exit,returnedMinor:1000})).toMatchObject({dueMinor:0});
+    expect(await status()).toMatchObject({frozen:0});
+    await awards.approve(owner,award);
+    expect(await new ReferralProgram(db,()=>end+1,true,true).profile(a.subject)).toMatchObject({refundMinor:"0",availableMinor:"450"});
     expect((await db.query("select id from commercial_quotes where subject=$1",[b.subject])).rows).toHaveLength(0);
   } finally { await app.close(); }
 });

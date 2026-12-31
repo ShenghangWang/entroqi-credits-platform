@@ -84,7 +84,13 @@ export async function reconcile(c:DatabaseClient,quote:Offer,refund:number,retur
 
 const pending=` from membership_commissions m join membership_reviews r on r.id=m.review_id
   left join membership_refund_requests x on x.review_id=r.id `;
-export const frozen=`(x.review_id is not null and r.cancelled_ms is null)`;
+// Cancellation ends access immediately. Keep any retained award on refund
+// hold until the latest review confirms the external amount due is zero.
+// Use the same predicate in the owner's queue, customer's balance and approval.
+export const frozen=`(case when r.cancelled_ms is null then x.review_id is not null
+  else coalesce((select json_unquote(json_extract(h.evidence,'$.result.dueMinor'))
+    from membership_refund_reviews h where h.review_id=r.id
+    order by h.recorded_ms desc,h.id desc limit 1),'pending')<>'0' end)`;
 export class InstallmentReview {
   constructor(private db:Database,private now=Date.now){}
   async list(){
@@ -102,16 +108,10 @@ export class InstallmentReview {
       await c.query("select id from membership_reviews where id=$1 for update",[input.id]);
       await lockRecipient(c,input.id);
       const row=(await c.query<{payee_id:string;remaining_minor:string;eligible_ms:number;cleared_ms:number|null;
-          frozen:number;clearance:string;cancelled_ms:number|null}>(`select m.*,r.cancelled_ms,`+frozen+` frozen `+
+          frozen:number;clearance:string}>(`select m.*,`+frozen+` frozen `+
           pending+` where m.review_id=$1 and m.installment=$2 for update`,[input.id,input.month])).rows[0];
       if(!row||row.clearance!==clearance()||row.frozen||row.cleared_ms!==null||Number(row.eligible_ms)>this.now()||
           String(row.remaining_minor)!==input.amountMinor||BigInt(input.amountMinor)<=0n)throw mismatch();
-      if(row.cancelled_ms!==null){
-        const last=(await c.query<{due:string}>(`select json_unquote(json_extract(evidence,'$.result.dueMinor')) due
-          from membership_refund_reviews where review_id=$1 order by recorded_ms desc,id desc limit 1 for share`,
-          [input.id])).rows[0];
-        if(last?.due!=="0")throw mismatch();
-      }
       await c.query(`update membership_commissions set cleared_ms=$1,actor=$2,evidence_ref=$3
         where review_id=$4 and installment=$5`,[this.now(),actor,input.reference,input.id,input.month]);
       await logBenefit(c,actor,"commission.installment",input.id,"Refund and conflict review completed",input);

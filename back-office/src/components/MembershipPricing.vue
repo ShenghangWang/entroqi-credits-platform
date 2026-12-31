@@ -283,7 +283,7 @@ onMounted(refresh)
           <div class="term-title"><strong>{{ item.name }}</strong><small>{{ item.months }} 个月</small></div>
           <p><b>{{ item.unit }}</b> / 月</p>
           <span>一次预付 {{ item.total }}</span>
-          <small v-if="item.discounted">受邀首付 {{ item.invited }} · 首月 {{ item.discounted }}</small>
+          <small v-if="item.discounted">受邀首付 {{ item.invited }}<template v-if="item.months > 1"> · 首月 {{ item.discounted }}</template></small>
         </article>
       </div>
       <div class="reward-rules">
@@ -425,12 +425,12 @@ details{margin-top:12px;overflow-wrap:anywhere}summary{cursor:pointer}
 .membership input[type=checkbox]{width:18px;height:18px;min-height:0;vertical-align:middle}
 .overview-top,.term-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .overview-top{font-size:15px}.draft{font-size:13px;padding:5px 12px;border-radius:20px;color:#3457ac;background:#edf2ff}
-.terms,.reward-rules{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
+.terms,.reward-rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
+@media(min-width:1151px){.reward-rules{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .term{display:grid;gap:8px;border:1px solid #d9e3ff;background:#f7f9ff;padding:clamp(12px,1.3vw,20px);border-radius:12px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .term-title{font-size:16px}.term-title small,.explain{color:#5c6a82;font-size:13px}.term b{font-size:clamp(21px,1.8vw,28px);color:#2047ab}
 .term>small{color:#12634b;font-size:13px}.reward-rules{margin-bottom:12px;color:#52647e}
 .reward-rules strong{display:block;margin-top:4px;color:#1e304c}
-@media(max-width:1150px){.terms,.reward-rules{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.terms,.reward-rules{gap:8px}.term{padding:10px;font-size:12px}.term b{font-size:18px}.term-title{font-size:14px}}
 @media(max-width:350px){.terms{grid-template-columns:1fr}}
 </style>

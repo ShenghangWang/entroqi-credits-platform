@@ -303,6 +303,13 @@ try{
  const companySwitch=page.getByRole('switch',{name:'全站提现'});
  assert.equal(await companySwitch.getAttribute('aria-checked'),'false');
  const ownSwitch=page.getByRole('switch',{name:member.code+' 个人提现许可'});
+ await ownSwitch.waitFor();
+ for(const width of [1280,375]){
+  await page.setViewportSize({width,height:950});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.screenshot({path:'artifacts-owners/withdrawals-'+width+'.png'});
+ }
+ await page.setViewportSize({width:1400,height:1000});
  await ownSwitch.click();
  assert.equal(await ownSwitch.getAttribute('aria-checked'),'true');
  await page.getByLabel('变更原因',{exact:true}).fill('测试保留站内抵扣');
