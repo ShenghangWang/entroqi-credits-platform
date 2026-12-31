@@ -131,6 +131,8 @@ it('feeds the original full console real scoped totals, chart events, customer s
     expect(all.json()).toMatchObject({ data: { metrics: { platformApplicationCount: 3, todayRechargedCredits: 140, todayConsumedCredits: 25 } } });
     const ai = (await app.inject({ url: '/api/v1/platform/dashboard', headers: aiHeaders })).json<{ data: Awaited<ReturnType<BackOfficeData['dashboard']>> }>();
     expect(ai.data.metrics).toMatchObject({ platformApplicationCount: 1, todayRechargedCredits: 100, todayConsumedCredits: 25 });
+    expect(Object.keys(ai.data.metrics.creditCustomersByApplication)).toEqual(['atlas-ai']);
+    expect(ai.data.metrics.creditCustomersByApplication['atlas-ai']).toBeGreaterThan(0);
     expect(ai.data.trends.every(event => event.applicationCode === 'atlas-ai')).toBe(true);
     expect(ai.data.trends).toHaveLength(2); // Freeze never doubles consumption.
     const overview = await app.inject({ url: '/api/v1/credits/admin/overview', headers: aiHeaders });

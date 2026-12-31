@@ -1,6 +1,8 @@
-# First web release: subscription finance handoff,30October2026
+# First web release and finance handoff
 
 ## How to use this guide — 12 November 2026
+
+**31 December 2026, dedicated staff candidate.** Start with the [daily operating guide](company-console.md#daily-operations). Check one upfront total for each term of the same three-product entitlement, ¥20, ¥57, ¥108 and ¥204 for 1, 3, 6 and 12 months. Retain only the approved revision and matching terms for new purchases. Publication, checkout and sales each require separate authorization. The reporting view supports lookup and reconciliation. Claim adjudication, confirmed provider returns, fees, corporate bank credit and payouts require independent evidence. A zero order count is meaningful only with a ready ledger and verified feed.
 
 This is the owner finance-workflow and real activation-gate authority. Read [AGENTS](../AGENTS.md) and the [current source/policy map](current-state-and-policy-map.md) for implemented/retained/gated state before choosing work. Use existing contracts/specs and runbooks for bounded execution/commands; do not create another company queue or rebuild implemented subscriptions/bundles/console because merchant/host evidence is still missing. Dated verification below stays tied to its source/date and was not rerun by this documentation organization. Private cross-product coordination remains in its owning repository; no private product source/logs or operational credentials belong here.
 
@@ -14,7 +16,7 @@ The existing product catalog supports monthly, quarterly, yearly and two-year su
 
 ## Owner and manager workflow
 
-The following controls apply to existing separate product records. The all-product offer has its own review above.
+The following steps describe standalone product installations. The dedicated staff server can inspect historical contracts and rejects separate product and bundle edits. Use the [membership review](company-console.md#review-one-monthly-membership) for the company offer.
 
 1. Choose Simulation Platform, Simulation Atlas or Modern AI Atlas. The Atlases are separate apps and purchase rights with a shared company identity.
 2. Choose monthly, quarterly, yearly or two-year. Enter the **total CNY price for that full1/3/12/24calendar-month period**, independently from other periods/apps. New purchases do not require a licensed software version.

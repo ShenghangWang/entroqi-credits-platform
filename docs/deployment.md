@@ -109,6 +109,10 @@ Unified Credits CI builds the original Vue console and runs `verify:pricing-ui -
 
 #### Staff database compatibility
 
+Check the [operator workflows](company-console.md#daily-operations) first on a disposable copy matching the deployed staff grants. On the 39-table baseline through both 000017 migrations, keep all optional features off. Expect the registration count and saved pricing drafts to load. Expect an unavailable ledger and disabled membership publication. The staff service checks visible tables before reading the migration marker. Never grant schema-wide access to resolve a reporting error.
+
+On a migrated copy verify the 000023 marker and read access to the required columns of `schema_migrations`, `membership_reviews`, `membership_funding`, `membership_refund_reviews` and the existing issuer mapping. Preserve the separation of payment writes. Test a funded order, an empty search, a reviewed order with a partial return, expired staff credentials and the previous package against the upgraded copy. An unavailable report must not imply zero activity. Snapshot the operator authority and authenticator key separately before any approved switch. If the sign-in or read checks fail, restore the prior staff package, leave publication closed and keep all financial and authorization history.
+
 ### Membership publication and usage
 
 Keep both new settings unset by default. Before any approved deployment, verify the encrypted restore point, run the forward migrations twice on a copy, check the schema ledger and confirm that the prior server still serves the existing accounts. Migration 000023 adds one private allocation table. Earlier staff installations retain the draft editor. Keep the private service and the staff process on their distinct credentials and listeners.

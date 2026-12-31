@@ -51,7 +51,8 @@ onMounted(reload)
 </script>
 <template>
 <ReferralControls v-if="data?.manageCodes&&!data.owner" :owner="false"/>
-<details v-if="selected||error" class="benefits">
+<p v-if="!selected&&!error" role="status">{{busy?'正在读取赠送权限…':'当前账号没有获授权的赠送产品。'}}</p>
+<details v-if="selected||error" open class="benefits">
   <summary>赠送订阅与用量管理</summary>
   <div v-if="selected">
     <fieldset :disabled="busy||!!draft">

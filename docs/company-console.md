@@ -1,16 +1,33 @@
 # Company applications and operator console
 
-29 October 2026. Follow [the corrected reuse plan](full-back-office-reuse.md). Reuse the owner's original full Credits interface with a clean company database and company-scoped service adapters.
+Updated 31 December 2026. The dedicated staff server uses the [original Credits console](full-back-office-reuse.md) with a company database. The controls below describe the candidate. Check the installed version, grants and enabled features before using it.
 
 ## Installation and registration
 
 Create a clean, separately granted Entroqi database. Never point this installation at a former-employer database or copy its users, identities, prices, wallets or financial records. Back up existing company data before migrations, then run `npm run db:migrate` and `npm run company:register` using the private environment for that database. Migration000013 adds `company_application_products` without modifying financial history. The registration command inserts three company apps and immutable product/catalog/access mappings; repeats are idempotent. It refuses unknown app records or changed mappings rather than deleting, relabeling or merging them. An existing incompatible namespace requires a reviewed explicit migration. Preserve old history in its owning system; removal from the company's active installation does not mean dropping someone else's records.
 
-`src/company/applications.json` is the reviewed registration manifest. `company-identity` is an authority credential, not a fourth sold product. Simulation retains its `modeler-v1-local` license product and approved79CNY policy; this registration does not fabricate a cost-evidenced published price. Atlas prices, access duration, preview depth and refund policy remain undecided. A registered price product identifier may exist before a price.
+[`src/company/applications.json`](../src/company/applications.json) is the registration manifest. The identity authority supplies sign-in and lifecycle events. A single prepaid membership covers the three products. Preserve old license records and contracts for customer support.
 
 Configure distinct strong product tokens for `simulation`, `atlas-simulation`, `atlas-ai`, each with issuer `entroqi-company-v1`, `identityMode:company`, `onboarding:self_service` and permissions `provision,balance,unlink,catalog`. Keep the separate `company-identity` credential limited to `close`. Startup validates canonical company product registrations and the existing durable namespace ownership. Tokens may rotate without changing issuer/application. Do not put service credentials in browsers.
 
 ## Staff access
+
+### Daily operations
+
+Sign in with a named staff credential and Authenticator. On a phone, tap **菜单** to open the same navigation. A missing privileged action can reflect account scope or installation settings. Confirm both before escalating access.
+
+| Task | Where to look | What to verify |
+| --- | --- | --- |
+| Count customers | **系统总览 → 客户与积分**, then **客户表** | Select the same application in both views. 注册客户数 includes free signups. 积分客户数 counts distinct Credits identities in scope. An unavailable directory needs investigation. Never create a wallet to make counts match. |
+| Find a purchase | **客户表 → 查看订单** or **会员订单** | Use a complete customer number or order number. Open a row for price, terms version, coverage dates and status. Active, scheduled, expired, stopped and reviewed orders have separate filters. |
+| Reconcile the day | **系统总览 → 全站会员** with **全部应用** | Compare today’s gross payments on the China calendar with the provider statement. One prepaid order counts once across all months and apps. Check refunds, fees and actual bank deposits separately. **流水表** shows credit movements. |
+| Answer a refund question | **会员订单 → 有退款复核记录** | Check each recorded basis, request, termination, target, amount already returned and balance at that review. Compare the latest confirmed amount with provider evidence. Each review includes cumulative returns. Do not add them. This screen cannot issue a refund or cancel service. |
+| Check an operator change | **管理员表** and **所有者与操作记录** | Verify the operator, application scope, action and before/after values. Only the designated creator may invite another owner. Keep staff sign-in independent from customers. |
+| Check a gift or referral | **赠送与用量** and **邀请与佣金**, when enabled | Verify approvals, customer code and audit history. A demonstration grant creates no paid order. Keep cash settlement separate. |
+
+The membership summary and orders require an owner with pricing read and write access to every product. If the ledger is unavailable, review [staff database compatibility](deployment.md#staff-database-compatibility). Never report zero sales from an unavailable ledger. On a publication outage, keep the draft for review and reload the publication state before acting.
+
+For AI-assisted maintenance, ask “Trace one synthetic signup through the scoped customer table, membership receipt, refund history and provider reconciliation. Report counts, revisions and missing evidence. Use disposable data and ask before changing production, permissions or money.”
 
 ### Review one monthly membership
 
@@ -28,9 +45,11 @@ See the [prepaid review contract](integration-contract.md#prepaid-membership-reh
 
 ### Review a saved price
 
-Select **定价与收费方案 → 管理产品 → 价格修订与发布记录 → 发布此方案** for the intended revision. Reviewing an unchanged loaded draft must keep its revision, cost evidence and expiry. The confirmation identifies the product, revision, period, amount, trial and availability. Canceling review leaves the original offer untouched. A changed editor creates a separate draft before confirmation. A newer unpublished draft does not supersede the published revision.
+On the company staff server use **定价与收费方案 → 历史方案** to inspect a prior product record. Previous product and bundle prices are read-only. The staff API rejects edits to those records and to earlier recurring referral rates.
 
-For a demonstration use **定价与收费方案 → 赠送订阅与用量管理** when enabled. Choose **产品**, enter **操作依据** and the recipient's **用户本人的邀请码**. In their profile it is **我的邀请码**, never the code they received. Choose **体验月 · 1 个月** or set 1–24 months, then **核对赠送**. Check the product, code, term and reason before **确认操作**. Verify **赠送记录与设置变更**. Check the existing record before repeating an uncertain request. This creates no payment and renews only by a separate action.
+For a standalone installation that still sells individual products, select **定价与收费方案 → 管理产品 → 价格修订与发布记录 → 发布此方案** for the intended revision. Reviewing an unchanged loaded draft must keep its revision, cost evidence and expiry. The confirmation identifies the product, revision, period, amount, trial and availability. Canceling review leaves the original offer untouched. A changed editor creates a separate draft before confirmation. A newer unpublished draft does not supersede the published revision.
+
+For a demonstration use **赠送与用量** when enabled. Choose **产品**, enter **操作依据** and the recipient's **用户本人的邀请码**. In their profile it is **我的邀请码**, never the code they received. Choose **体验月 · 1 个月** or set 1–24 months, then **核对赠送**. Check the product, code, term and reason before **确认操作**. Verify **赠送记录与设置变更**. Check the existing record before repeating an uncertain request. This creates no payment and renews only by a separate action.
 
 ### Company owner sign-in
 
@@ -64,13 +83,14 @@ Configure the private staff server with an independent read-only credential in `
 
 ## When changes take effect
 
-Use **定价与收费方案** to save a draft, load it from **价格修订与发布记录** and check the product and payment period before confirmation. Each [revision](integration-contract.md#effective-pricing-revisions) takes effect for new business after confirmation. Complete any required notice or consent before making changes effective.
+Review the latest all-application revision under **定价与收费方案 → 全站会员**. The published revision sets the rates for a new offer. Keep prior payments, consent records and earned rewards at their original values. Each [revision](integration-contract.md#effective-pricing-revisions) takes effect for new business after confirmation. Complete any required notice or consent before making changes effective.
 
 | What changes | First affected event | What stays fixed |
 | --- | --- | --- |
-| Product price, trial or bundle | New quote or trial after publication, including manual renewals | Valid accepted quotes, paid periods and trials already underway |
-| Referral discount | A new registration with the code | Previously earned months, including unused ones |
-| Default or individual commission and safety period | A new quote from the direct invitee | Previous quote rates, holds and posted amounts. Refunds reverse the recorded amount |
+| Membership price and reward settings | A newly reviewed offer after publication. A stale offer requires review again | Paid periods and their terms |
+| Standalone product price, trial or bundle | New quote or trial after publication, including manual renewals | Valid accepted quotes, paid periods and trials already underway |
+| Membership discount month | A qualifying direct invitee’s first payment | Existing consecutive windows keep their dates, including through lapses |
+| Membership commission and safety period | An approved eligible direct referral’s first payment under the accepted terms | Previous quote rates, holds and posted amounts. Refunds reverse the recorded amount |
 | Monthly usage, storage allowance and rate | A new quote or complimentary grant | Existing terms and accumulated units |
 
 Review stale selections again. Never charge a difference for an existing term. The payment time must be inside the original quote window even if verification arrives later.
@@ -81,9 +101,9 @@ On the dedicated staff service these optional panels require the [upgraded datab
 
 Customers register through the company account service. The previous agent role has no login, menu or provisioning authority. An ordinary customer can earn rewards without staff permissions. The customer profile uses the authenticated product session and never opens the staff console.
 
-Under **定价与收费方案 → 推荐奖励与直接推荐佣金 → 调整对象 → 用户推荐奖励**, a code supplied at signup uses the registration rate. A customer who skipped it can confirm one code later in the profile. That claim uses the rate at its first successful confirmation. Set **推荐减免比例（%）** to zero and confirm before taking any invitations if the rollout only covers profiles and gifts. Verify the saved revision. Existing discount months keep their value. Keep the independent commission controls off until separately cleared.
+Use **定价与收费方案 → 全站会员** for the all-app rates. A signup or code confirmation by itself earns no prepaid discount or commission. Only the first qualifying direct payment may earn a window. A cash award also needs the approved commission policy and personal eligibility. The original rate editor remains available only in the standalone product workflow.
 
-In **定价与收费方案 → 推荐奖励与直接推荐佣金 → 推荐码与佣金资格**, locate the customer by their 16-character referral code. Record **变更依据**, check the person, direction and effect of the change, then confirm within five minutes. Each change is audited.
+In **邀请与佣金 → 推荐码与佣金资格**, locate the customer by their 16-character referral code. Record **变更依据**, check the person, direction and effect of the change, then confirm within five minutes. Each change is audited.
 
 | Switch | Who can confirm | What changes |
 | --- | --- | --- |
@@ -91,9 +111,9 @@ In **定价与收费方案 → 推荐奖励与直接推荐佣金 → 推荐码�
 | 新受邀人佣金资格 | The owner or a full-scope administrator | Initial eligibility on future first use, at signup or later in the profile. A new member’s own code follows the company default independently. |
 | 新受邀人佣金总开关 | Company owner with full pricing authority | Resets the future-invitee setting for all codes and invalidates outdated code previews. Current customers keep their personal eligibility. |
 
-Company-wide administrators use **赠送订阅与用量管理** on the dashboard for the code setting. Changing a rate does not grant eligibility. Owners can adjust rates, review an unlink and change **佣金安全期** for new quotes. Check the [release conditions](integration-contract.md#optional-direct-member-commission) before any activation. An external transfer must be authorized separately and recorded once after verification.
+Company-wide administrators use **赠送与用量** for the code setting. Changing a rate does not grant eligibility. Owners can adjust rates, review an unlink and change **佣金安全期** for new quotes. Check the [release conditions](integration-contract.md#optional-direct-member-commission) before any activation. An external transfer must be authorized separately and recorded once after verification.
 
-On **系统总览 → 赠送订阅与用量管理**, select a product and enter **操作依据** and the recipient’s own **我的邀请码**. Choose **体验月 · 1 个月** or a month count, then **核对赠送 → 确认操作**. Verify one matching grant and its audit entry. A received invitation code identifies a different person. An owner can grant and withdraw that permission for a named administrator on the selected product. Check the product, code, dates, budget and reason before confirmation.
+On **赠送与用量**, select a product and enter **操作依据** and the recipient’s own **我的邀请码**. Choose **体验月 · 1 个月** or a month count, then **核对赠送 → 确认操作**. Verify one matching grant and its audit entry. A received invitation code identifies a different person. An owner can grant and withdraw that permission for a named administrator on the selected product. Check the product, code, dates, budget and reason before confirmation.
 
 Original unconnected staff provisioning and adjustment operations remain disabled. Customer passwords are owned exclusively by company identity.
 

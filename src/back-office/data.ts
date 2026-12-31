@@ -1,3 +1,4 @@
+import { canDraftMembership } from './operators.js';
 import type { RegistrationFilter, RegistrationReader } from './registrations.js';
 import type { Database } from '../db/pool.js';
 import { CompanyRegistry, COMPANY_ISSUER } from '../company/registry.js';
@@ -8,7 +9,7 @@ export const roleOf = (operator: PlatformOperator) => operator.role ?? 'develope
 export function operatorUser(operator: PlatformOperator) {
   const role = roleOf(operator);
   const permissions = operator.readOnlyReviewer ? ['staff:review', 'menu:home', 'menu:pricing', 'pricing:read'] :
-    [...defaultBackOfficeRolePermissions[role], ...(operator.pricingPermissions ?? []).map(permission => 'pricing:' + permission)];
+    [...defaultBackOfficeRolePermissions[role], ...(canDraftMembership(operator) ? ['membership:read'] : []), ...(operator.pricingPermissions ?? []).map(permission => 'pricing:' + permission)];
   return { id: operator.id, username: operator.ownerLogin?.email ?? operator.id, displayName: operator.displayName ?? (role === 'developer' ? '公司所有者' : '公司管理员'), role, permissions, accountScope: 'personal' };
 }
 // Adapter to the owner's existing full console DTOs. Financial calculations and
@@ -91,6 +92,11 @@ export class BackOfficeData {
     const applications = await this.applications(operator);
     const scope = this.scope(operator);
     const counts = await this.db.query(`select count(distinct e.user_id) customers from customer_external_identities e where ${scope.sql}`, scope.values);
+    const applicationCounts = await this.db.query<{code:string;customers:string}>(`select m.application code, count(distinct e.user_id) customers
+      from customer_external_identities e join customer_application_memberships m on m.issuer=e.issuer and m.subject=e.subject
+      where e.issuer=$1 and m.application in (${operator.applications.map((_, i) => '$' + (i + 2)).join(',')})
+      group by m.application`,scope.values);
+    const creditCustomersByApplication = Object.fromEntries(applicationCounts.rows.map(row=>[row.code,Number(row.customers)]));
     const sums = await this.db.query(`select coalesce(sum(case when t.txn_type='recharge' then abs(t.points) else 0 end),0) recharged,coalesce(sum(case when t.txn_type='settle' then abs(t.points) else 0 end),0) consumed from credit_transactions t join applications a on a.id=t.application_id join customer_external_identities e on e.user_id=t.user_id where ${scope.sql} and a.code in (${operator.applications.map((_, i) => '$' + (i + 2)).join(',')}) and t.created_at>=current_date() and t.created_at<date_add(current_date(),interval 1 day)`, scope.values);
     const trends = await this.db.query(`select a.code applicationCode,date_format(t.created_at,'%Y-%m-%dT%H:00:00+08:00') occurredAt,case when t.txn_type='recharge' then 'recharge' else 'consume' end metric,sum(abs(t.points)) value
       from credit_transactions t join applications a on a.id=t.application_id join customer_external_identities e on e.user_id=t.user_id
@@ -104,7 +110,7 @@ export class BackOfficeData {
     const receipts=await this.db.query<{paidMinor:string}>(`select cast(coalesce(sum(cast(JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.amountMinor')) as decimal(38,0))),0) as char) paidMinor ${commercialFrom} and cast(JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.paidAt')) as unsigned)>=${dayStart} and cast(JSON_UNQUOTE(JSON_EXTRACT(g.snapshot,'$.paidAt')) as unsigned)<${dayStart+86400000}`,scope.values);
     const paidMinor=receipts.rows[0]?.paidMinor ?? '0';
     return { role: roleOf(operator), scope: 'global_back_office_scope', generatedAt: new Date().toISOString(),
-      metrics: { linkedCustomerCount: Number(counts.rows[0]?.customers ?? 0), customerAccountCount: Number(counts.rows[0]?.customers ?? 0), activeLeadCount: 0, openTicketCount: 0, draftSettlementCount: 0, pendingSettlementCount: 0, applicationCount: applications.length, platformApplicationCount: applications.length, todayRechargedCredits: Number(sums.rows[0]?.recharged ?? 0), todayOrderAmount: Number(paidMinor)/100, todayConfirmedProductSalesMinor: paidMinor, todayConsumedCredits: Number(sums.rows[0]?.consumed ?? 0), applications: applications.map(row => row.code) },
+      metrics: { creditCustomersByApplication, linkedCustomerCount: Number(counts.rows[0]?.customers ?? 0), customerAccountCount: Number(counts.rows[0]?.customers ?? 0), activeLeadCount: 0, openTicketCount: 0, draftSettlementCount: 0, pendingSettlementCount: 0, applicationCount: applications.length, platformApplicationCount: applications.length, todayRechargedCredits: Number(sums.rows[0]?.recharged ?? 0), todayOrderAmount: Number(paidMinor)/100, todayConfirmedProductSalesMinor: paidMinor, todayConsumedCredits: Number(sums.rows[0]?.consumed ?? 0), applications: applications.map(row => row.code) },
       trends: trends.rows, planDistribution: plans.rows, sections: [], sourceOfTruth: { reusableCreditsPlatform: ['company registry', 'company identities', 'wallets', 'ledger', 'verified product receipts and active paid plans'], companyBackOffice: ['configured staff roles'] }, notes: ['Customers register their own accounts.', 'No paid orders or purchased plans are fabricated.'] };
   }
 }

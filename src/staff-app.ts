@@ -40,6 +40,6 @@ export async function buildStaffApp(db: Database, file: string, identity:OwnerId
     }
   });
   await registerBackOfficeRoutes(app, db, source, totp, process.env.CREDITS_STAFF_REWARDS_ENABLED === 'true', read,
-    process.env.CREDITS_STAFF_MEMBERSHIP_PUBLICATION === 'true');
+    { publication: process.env.CREDITS_STAFF_MEMBERSHIP_PUBLICATION === 'true', historyOnly: true });
   return app;
 }

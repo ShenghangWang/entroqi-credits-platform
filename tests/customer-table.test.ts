@@ -82,6 +82,10 @@ it('protects the existing customer table with staff MFA, minimal scoped projecti
       expect(page.body).toContain(row.maskedEmail);
       expect(page.body).not.toMatch(/hidden|test-subject|Balance/);
       expect(received[1]).toEqual({ page: 1, search: '' });
+      expect((await read(cookie, {countOnly:true})).json()).toMatchObject({data:{total:1}});
+      expect((await read(full, {countOnly:true})).json<{data:unknown}>().data).toEqual({total:1});
+      expect((await read(full, {countOnly:'true'})).statusCode).toBe(400);
+      expect((await read(cookie, {countOnly:true,application:'atlas-ai'})).statusCode).toBe(400);
       for (const corrupt of [{ applications: ['atlas-ai'] }, { maskedEmail: 'private@example.test' }, { displayName: '13400000000' }]) {
         result = { ...result, registrations: [{ ...row, ...corrupt }] };
         expect((await read(cookie)).statusCode).toBe(503);

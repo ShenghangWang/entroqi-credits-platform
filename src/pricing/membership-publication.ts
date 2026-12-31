@@ -70,27 +70,85 @@ export async function publishedMembership(c:DatabaseClient, now:number) {
   return {...item, sequence};
 }
 
+const funded = `from membership_reviews r join membership_funding f on r.id=f.review_id
+  join customer_external_identities e on e.issuer=$1 and e.subject=r.subject
+  where r.paid_ms is not null and r.payment_ref is not null and r.receipt_hash is not null`;
+const hasReview = "exists(select 1 from membership_refund_reviews h where h.review_id=r.id)";
+const active = "r.cancelled_ms is null and r.starts_ms <= $2 and r.ends_ms > $2";
+// The limited staff principal on earlier databases cannot read the migration
+// ledger. MySQL exposes only tables visible to this connection. An absent
+// table or grant must close publication without breaking draft review.
+async function available(c:DatabaseClient) {
+  const visible = await c.query(`select table_name from information_schema.tables
+    where table_schema=database() and table_name in
+    ('schema_migrations','membership_funding','membership_reviews','membership_refund_reviews')`);
+  if (visible.rows.length !== 4) return false;
+  return (await c.query("select name from schema_migrations where name='000023_membership_funding'")).rows.length > 0;
+}
+const states = {
+  all: "1=1",
+  active,
+  scheduled: "r.cancelled_ms is null and r.starts_ms > $2",
+  expired: "r.cancelled_ms is null and r.ends_ms <= $2",
+  stopped: "r.cancelled_ms is not null",
+  reviewed: hasReview,
+};
+export type ReceiptFilter = { search?: string; state?: keyof typeof states };
+
 export class MembershipPublication {
   constructor(private db:Database, private now=Date.now) {}
 
-  receipts(page:number) {
+  // Company-wide figures are distinct from the legacy product and wallet reports.
+  summary() {
+    return this.db.withTransaction(async c => {
+      if (!await available(c)) return {available:false};
+      const asOf = this.now();
+      const midnight = Math.floor((asOf + 28800000) / 86400000) * 86400000 - 28800000;
+      const [row] = (await c.query(`select
+        count(distinct case when ${active} then r.subject end) activeCustomers,
+        count(case when r.paid_ms >= $3 and r.paid_ms <= $2 then 1 end) todayOrders,
+        cast(coalesce(sum(case when r.paid_ms >= $3 and r.paid_ms <= $2 then
+          cast(json_unquote(json_extract(r.snapshot,'$.term.totalMinor')) as decimal(38,0)) end),0) as char) grossMinor,
+        count(case when ${hasReview} then 1 end) reviewedOrders
+        ${funded}`, [COMPANY_ISSUER, asOf, midnight])).rows;
+      return {available:true, asOf, ...row};
+    });
+  }
+
+  receipts(page:number, {search = "", state = "all"}:ReceiptFilter = {}) {
     if (!Number.isSafeInteger(page) || page<1 || page>1_000_000) throw new BadRequestError("请核对页码。");
+    if (!Object.hasOwn(states,state)) throw new BadRequestError("请核对订单状态。");
+    const byId = uuid.test(search);
+    if (search && !byId && !/^[1-9][0-9]{0,19}$/.test(search))
+      throw new BadRequestError("请输入完整的订单号或数字客户编号。");
     return this.db.withTransaction(async c=>{
-      const ready = await c.query("select name from schema_migrations where name='000023_membership_funding'");
-      if (!ready.rows.length) return {available:false};
-      // One receipt per order. Do not multiply gross receipts by application or month.
-      const from = `from membership_reviews r join membership_funding f on r.id=f.review_id
-        join customer_external_identities e on e.issuer=$1 and e.subject=r.subject
-        where r.paid_ms is not null and r.payment_ref is not null and r.receipt_hash is not null`;
-      const rows = await c.query(`select r.id,cast(e.user_id as char) customerId,r.starts_ms starts,r.ends_ms ends,
-        r.paid_ms paidAt,r.cancelled_ms cancelledAt,
+      if (!await available(c)) return {available:false};
+      const asOf = this.now();
+      const values = [COMPANY_ISSUER, asOf, search];
+      // Compare exact decimal identifiers as strings. Never coerce large IDs to doubles.
+      const match = !search ? "" : byId ? " and r.id=$3" : " and cast(e.user_id as char)=$3";
+      const from = funded + " and " + states[state] + match;
+      const rows = await c.query<{id:string; refundReview:number}>(`select r.id,cast(e.user_id as char) customerId,
+        r.starts_ms starts,r.ends_ms ends,r.paid_ms paidAt,r.cancelled_ms cancelledAt,
         json_unquote(json_extract(r.snapshot,'$.term.months')) months,
         json_unquote(json_extract(r.snapshot,'$.term.totalMinor')) amountMinor,
         json_unquote(json_extract(r.snapshot,'$.termsVersion')) termsVersion,
-        exists(select 1 from membership_refund_reviews h where h.review_id=r.id) as refundReview
-        ${from} order by r.paid_ms desc,r.id limit 20 offset ${(page-1)*20}`,[COMPANY_ISSUER]);
-      const total=await c.query<{n:number}>("select count(*) n "+from,[COMPANY_ISSUER]);
-      return {available:true,rows:rows.rows,total:Number(total.rows[0]!.n),page,asOf:this.now()};
+        ${hasReview} as refundReview
+        ${from} order by r.paid_ms desc,r.id limit 20 offset ${(page-1)*20}`,values);
+      const total=await c.query<{n:number}>("select count(*) n "+from,values);
+      // Keep each decision separate. Never sum repeated reviews or return raw evidence.
+      const ids = rows.rows.filter(r => r.refundReview).map(r => r.id);
+      const reviews = ids.length ? (await c.query<{reviewId:string}>(`select review_id reviewId,
+        recorded_ms recordedAt, json_unquote(json_extract(evidence,'$.result.basis')) basis,
+        json_unquote(json_extract(evidence,'$.input.requestedAt')) requestedAt,
+        json_unquote(json_extract(evidence,'$.input.terminatedAt')) terminatedAt,
+        json_unquote(json_extract(evidence,'$.result.targetMinor')) targetMinor,
+        json_unquote(json_extract(evidence,'$.result.returnedMinor')) returnedMinor,
+        json_unquote(json_extract(evidence,'$.result.dueMinor')) dueMinor
+        from membership_refund_reviews where review_id in (${ids.map((_,i) => "$"+(i+1)).join(",")})
+        order by recorded_ms desc,id`,ids)).rows : [];
+      return {available:true,rows:rows.rows.map(r=>({...r,reviews:reviews.filter(h=>h.reviewId===r.id)})),
+        total:Number(total.rows[0]!.n),page,asOf};
     });
   }
 
@@ -103,8 +161,7 @@ export class MembershipPublication {
         where p.product_code=$1 for share`,[membershipDraftKey])).rows[0];
       const candidate = latest ? await version(c,latest.id) : null;
       const now = this.now();
-      const schema = await c.query("select name from schema_migrations where name='000023_membership_funding'");
-      return {sequence, schemaReady:!!schema.rows.length, active:active && {...summary(active),blocked:blocker(active.review,now)},
+      return {sequence, schemaReady:await available(c), active:active && {...summary(active),blocked:blocker(active.review,now)},
         candidate:candidate && {...summary(candidate),blocked:blocker(candidate.review,now)}};
     });
   }
@@ -133,8 +190,7 @@ export class MembershipPublication {
       const item = await version(c,input.versionId);
       if (item.review.fingerprint !== input.fingerprint) throw stale();
       if (publish) {
-        const schema = await c.query("select name from schema_migrations where name='000023_membership_funding'");
-        if (!schema.rows.length) throw new ConflictError("全站会员账务数据表尚未就绪。");
+        if (!await available(c)) throw new ConflictError("全站会员账务数据表尚未就绪。");
         const draft = (await c.query<Pointer>(
           "select revision,published_price_id from pricing_products where product_code=$1 for update",
           [membershipDraftKey])).rows[0];

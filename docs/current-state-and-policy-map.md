@@ -1,10 +1,16 @@
 # Credits source and policy map
 
-Organized12 November 2026. This is the current standalone implementation/status authority and document library. [AGENTS](../AGENTS.md) owns agent behavior; [first-web readiness](first-web-release-readiness.md) owns finance workflow and remaining activation gates. Existing task specs are bounded execution records, not another company backlog.
+Updated 31 December 2026. This is the current standalone implementation/status authority and document library. [AGENTS](../AGENTS.md) owns agent behavior; [first-web readiness](first-web-release-readiness.md) owns finance workflow and remaining activation gates. Existing task specs are bounded execution records, not another company backlog.
 
 For authorized Entroqi maintainers, the [Entroqi master guide](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/plan-index.md) routes company work here. Credits service deployment and recovery procedures are in [the local service runbook](deployment.md).
 
 ## Resume baseline and evidence
+
+**31 December 2026, staff candidate.** The [daily guide](company-console.md#daily-operations) maps customer counts, paid receipts, credit movements and refund history to their sources. The [reporting contract](integration-contract.md#staff-membership-reporting) limits all-product totals and order search to appropriately scoped owners. The staff server blocks historical price and recurring-rate edits. The standalone product catalog still supports its original contracts. Read the earlier dated instructions in that context.
+
+A disposable 39-table installation with restricted permissions reproduced a failed publication read. The corrected staff routes leave drafts accessible and mark membership reporting unavailable. A full installation requires [migration and permission checks](deployment.md#staff-database-compatibility). Approval for installation, publication, checkout and settlement remains separate. Swagger documentation belongs to the test-only application and is excluded from production dependency installs.
+
+Local qualification passed 225 unit tests, 101 MySQL integration tests, eight pricing workflows and eleven owner workflows in the original Vue console. The owner checks use disposable identities, include a restart and compare an annual payment with a partial return and the outstanding review amount. Browser checks at 375 and 1280 pixels covered ten staff views. The production dependency install loaded both server entry points. No real credentials, sales or payments are required for these checks.
 
 **28 December 2026, restricted payment rehearsal.** The [one-order adapter](integration-contract.md#one-restricted-membership-order) checks a full-price first month, confirmation, signed notification, transaction lookup and fee treatment. The adapter rejects production mode and is absent from HTTP routes. Local tests use disposable keys, a simulated trade lookup and synthetic statement extracts. No merchant transaction or deposit is established.
 

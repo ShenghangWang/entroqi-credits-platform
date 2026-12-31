@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import SubscriptionBenefits from '@/components/SubscriptionBenefits.vue'
+import MembershipSummary from '@/components/MembershipSummary.vue'
 import { useRouter } from 'vue-router'
 const ownerRouter=useRouter()
 import { computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
@@ -29,7 +29,7 @@ import {
   createPlatformUser,
   deletePlatformUser,
   getCreditsAdminOverview,
-  getCustomerPage,
+  getCustomerPage, getRegistrationCount,
   getPlatformCustomerLedger,
   getPlatformAdminPolicyOverrides,
   getPlatformDashboard,
@@ -102,11 +102,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:selectedApplicationCode': [code: string]
-  'application-context-change': [context: {
-    selectedCode: string
-    selectedLabel: string
-    options: ApplicationFilterOption[]
-  }]
+  'view-orders': [customer?:string]
 }>()
 
 const authStore = useAuthStore()
@@ -255,29 +251,6 @@ const platformLedgerPagination = computed(() => ({
   },
 }))
 
-const functionNameZhByCode: Record<string, string> = {
-  'showroom-light': '展厅棚拍',
-  'outdoor-scene': '户外实景',
-  'road-motion': '行驶动效',
-  'sky-studio': '天空影棚',
-  'paint-refresh': '烤漆翻新',
-  'light-consistency': '光污美化',
-  'interior-clean': '内饰清洁',
-  'interior-collage': '内饰拼接',
-  'watermark-remove': '去水印',
-  'creative-image': '创意生图',
-  'short-video': '短视频生成',
-  'video-generation': '视频生成',
-  'language-conversion': '语言转换',
-  'batch-new-exterior': '批量上新',
-  'batch-new-wall-logo-scene': '批量墙标场景',
-  'batch-new-interior': '批量内饰',
-  single_image_generate: '单图生成',
-  batch_item_generate: '批量单项生成',
-  model_generate: '模特图生成',
-  try_on_generate: '试穿图生成',
-  lifestyle_photo: '生活方式图生成',
-}
 watch(
   () => createAccountForm.applicationCode,
   (applicationCode) => {
@@ -333,7 +306,15 @@ watch(
   },
 )
 
+const refreshKey = ref(0)
+const registrationCount = ref<number>()
+const directoryUnavailable = ref(false)
+const canReadMembership = computed(()=>authStore.permissions.includes('membership:read'))
+const ledgerError = ref(false)
+const adminsUnavailable = ref(false)
 async function refreshOverview() {
+  if (isLoading.value) return
+  refreshKey.value++
   isLoading.value = true
   try {
     const [creditsResult,dashboardResult,adminPolicyResult] = await Promise.allSettled([
@@ -341,9 +322,10 @@ async function refreshOverview() {
       getPlatformDashboard(),
       authStore.role==='developer'?getPlatformAdminPolicyOverrides():Promise.resolve({items:[]}),
     ])
-    if(creditsResult.status==='fulfilled')overview.value=creditsResult.value
-    if(dashboardResult.status==='fulfilled')platformDashboard.value=dashboardResult.value
-    if(adminPolicyResult.status==='fulfilled')adminPolicyOverrides.value=adminPolicyResult.value.items
+    overview.value=creditsResult.status==='fulfilled' ? creditsResult.value : null
+    platformDashboard.value=dashboardResult.status==='fulfilled' ? dashboardResult.value : null
+    adminsUnavailable.value=adminPolicyResult.status==='rejected'
+    adminPolicyOverrides.value=adminPolicyResult.status==='fulfilled'?adminPolicyResult.value.items:[]
 
     const primaryError = [creditsResult, dashboardResult].find((item) => item.status === 'rejected')
     if (primaryError?.status === 'rejected') {
@@ -426,7 +408,7 @@ const registeredApplicationsByCode = computed(
 )
 
 const applicationCatalog = computed(() =>
-  reusableCreditsApplicationCatalog.map((item) => {
+  reusableCreditsApplicationCatalog.filter(item=>registeredApplicationsByCode.value.has(item.code)).map((item) => {
     const registered = registeredApplicationsByCode.value.get(item.code)
     return {
       ...item,
@@ -505,9 +487,9 @@ const adminSystemOverviewList = computed(() => {
   const appScoped = selectedApplicationCode.value !== 'all'
   const dashboardTime = new Date(platformDashboard.value?.generatedAt ?? '')
   const todayEnd = Number.isNaN(dashboardTime.getTime()) ? new Date() : dashboardTime
-  todayEnd.setHours(23, 59, 59, 999)
+  todayEnd.setTime(Math.floor((todayEnd.getTime()+28800000)/86400000)*86400000-28800000+86399999)
   const todayStart = new Date(todayEnd)
-  todayStart.setHours(0, 0, 0, 0)
+  todayStart.setTime(todayEnd.getTime()-86399999)
   const scopedTodayEvents = scopedDashboardTrendEvents.value.filter((item) => {
     const time = new Date(item.occurredAt).getTime()
     return time >= todayStart.getTime() && time <= todayEnd.getTime()
@@ -519,13 +501,19 @@ const adminSystemOverviewList = computed(() => {
     .filter((item) => item.metric === 'consume')
     .reduce((sum, item) => sum + Math.abs(Number(item.value ?? 0)), 0)
   const uniqueRegularUserCount = new Set(filteredRegularUserProfiles.value.map((item) => item.userId)).size
-  const scopedCustomerCount = uniqueRegularUserCount
+  const scopedCustomerCount = metrics?.creditCustomersByApplication
+    ? metrics.creditCustomersByApplication[selectedApplicationCode.value] ?? 0 : uniqueRegularUserCount
   return [
     {
       key: 'platform-applications',
       label: '平台应用',
       value: String(appScoped ? 1 : metrics?.platformApplicationCount ?? platformApplications),
     },
+    ...(authStore.companyCustomers ? [{
+      key: 'registered',
+      label: '注册客户数',
+      value: directoryUnavailable.value ? '暂不可用' : String(registrationCount.value ?? '…'),
+    }] : []),
     {
       key: 'customer-accounts',
       label: '积分客户数',
@@ -534,7 +522,7 @@ const adminSystemOverviewList = computed(() => {
     {
       key: 'today-orders',
       label: '今日充值积分',
-      value: Number(appScoped ? scopedTodayRecharge : metrics?.todayRechargedCredits ?? metrics?.todayOrderAmount ?? 0).toLocaleString('zh-CN'),
+      value: Number(appScoped ? scopedTodayRecharge : metrics?.todayRechargedCredits ?? 0).toLocaleString('zh-CN'),
     },
     {
       key: 'today-consume',
@@ -554,86 +542,25 @@ function formatApplicationList(values?: readonly string[] | null) {
 
 function formatFunctionDisplayName(functionCode?: string | null, functionName?: string | null) {
   const normalizedCode = functionCode?.trim()
-  if (normalizedCode && functionNameZhByCode[normalizedCode]) {
-    return functionNameZhByCode[normalizedCode]
-  }
-
-  const catalogFunction = applicationFunctions.value.find((item) => item.code === normalizedCode)
-  if (catalogFunction?.name && functionNameZhByCode[catalogFunction.code]) {
-    return functionNameZhByCode[catalogFunction.code]
-  }
-
-  return functionName || normalizedCode || '未标记功能'
-}
-
-function getTrendPeriodRange(period: TrendPeriod) {
-  const dashboardTime = new Date(platformDashboard.value?.generatedAt ?? '')
-  const end = Number.isNaN(dashboardTime.getTime()) ? new Date() : dashboardTime
-  end.setHours(23, 59, 59, 999)
-  const start = new Date(end)
-
-  if (period === 'today') {
-    start.setHours(0, 0, 0, 0)
-  } else if (period === '7d') {
-    start.setDate(start.getDate() - 6)
-    start.setHours(0, 0, 0, 0)
-  } else {
-    start.setDate(start.getDate() - 29)
-    start.setHours(0, 0, 0, 0)
-  }
-
-  return { start, end }
+  return functionName || applicationFunctions.value.find(item=>item.code===normalizedCode)?.name || normalizedCode || '未标记功能'
 }
 
 function buildDashboardTrendSeries() {
-  const { start, end } = getTrendPeriodRange(dashboardTrendPeriod.value)
-  const filtered = scopedDashboardTrendEvents.value.filter((item) => {
-    const time = new Date(item.occurredAt).getTime()
-    return (
-      item.metric === dashboardTrendMetric.value &&
-      time >= start.getTime() &&
-      time <= end.getTime()
-    )
-  })
-  const labels: string[] = []
-  const values: number[] = []
-
-  if (dashboardTrendPeriod.value === 'today') {
-    for (let hour = 0; hour < 24; hour += 1) {
-      labels.push(`${String(hour).padStart(2, '0')}:00`)
-      const hourStart = new Date(start)
-      hourStart.setHours(hour, 0, 0, 0)
-      const hourEnd = new Date(start)
-      hourEnd.setHours(hour, 59, 59, 999)
-      const total = filtered
-        .filter((item) => {
-          const time = new Date(item.occurredAt).getTime()
-          return time >= hourStart.getTime() && time <= hourEnd.getTime()
-        })
-        .reduce((sum, item) => sum + Math.abs(Number(item.value ?? 0)), 0)
-      values.push(total)
-    }
-    return { labels, values }
+  const now = Date.parse(platformDashboard.value?.generatedAt ?? '')
+  const day = 86400000
+  const today = Math.floor(((Number.isFinite(now)?now:Date.now())+28800000)/day)*day-28800000
+  const hours = dashboardTrendPeriod.value==='today'
+  const size = hours ? 3600000 : day
+  const buckets = hours ? 24 : dashboardTrendPeriod.value==='7d' ? 7 : 30
+  const start = hours ? today : today-(buckets-1)*day
+  const date = new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',timeZone:'Asia/Shanghai'})
+  const labels = Array.from({length:buckets},(_,i)=>hours ? String(i).padStart(2,'0')+':00' : date.format(start+i*size))
+  const values = Array<number>(buckets).fill(0)
+  for(const item of scopedDashboardTrendEvents.value) {
+    const i = Math.floor((Date.parse(item.occurredAt)-start)/size)
+    if(item.metric===dashboardTrendMetric.value && i>=0 && i<buckets) values[i]+=Math.abs(Number(item.value??0))
   }
-
-  const cursor = new Date(start)
-  while (cursor.getTime() <= end.getTime()) {
-    const dayStart = new Date(cursor)
-    dayStart.setHours(0, 0, 0, 0)
-    const dayEnd = new Date(cursor)
-    dayEnd.setHours(23, 59, 59, 999)
-    labels.push(new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' }).format(cursor))
-    const total = filtered
-      .filter((item) => {
-        const time = new Date(item.occurredAt).getTime()
-        return time >= dayStart.getTime() && time <= dayEnd.getTime()
-      })
-      .reduce((sum, item) => sum + Math.abs(Number(item.value ?? 0)), 0)
-    values.push(total)
-    cursor.setDate(cursor.getDate() + 1)
-  }
-
-  return { labels, values }
+  return {labels,values}
 }
 
 const dashboardPlanPieData = computed(() => {
@@ -1096,7 +1023,9 @@ function renderGlobalFunctionUsagePieChart() {
   requestAnimationFrame(() => globalFunctionUsagePieChartInstance?.resize())
 }
 
+const phoneWidth = ref(window.innerWidth <= 650)
 function resizeConsoleCharts() {
+  phoneWidth.value = window.innerWidth <= 650
   dashboardTrendChartInstance?.resize()
   dashboardPlanPieChartInstance?.resize()
   globalCustomerBarChartInstance?.resize()
@@ -1170,22 +1099,22 @@ const selectedApplicationLabel = computed(() =>
   '全部应用',
 )
 
-watch(
-  [selectedApplicationCode, selectedApplicationLabel, applicationFilterOptions],
-  ([selectedCode, selectedLabel, options]) => {
-    if (!options.some((item) => item.code === selectedCode)) {
-      emit('update:selectedApplicationCode', 'all')
-      return
-    }
-
-    emit('application-context-change', {
-      selectedCode,
-      selectedLabel,
-      options: options.map((item) => ({ ...item })),
-    })
-  },
-  { immediate: true, deep: true },
-)
+watch([overview, applicationFilterOptions], ([data,options]) => {
+  if (data && !options.some(item=>item.code===selectedApplicationCode.value)) selectedApplicationCode.value='all'
+})
+watch([activeRoleDashboardPage,selectedApplicationCode,refreshKey], async ([home,application],_,onCleanup)=>{
+  registrationCount.value=undefined
+  directoryUnavailable.value=false
+  if (!home || !authStore.companyCustomers || !refreshKey.value) return
+  const controller=new AbortController()
+  onCleanup(()=>controller.abort())
+  try {
+    const total=await getRegistrationCount(application,controller.signal)
+    if(!controller.signal.aborted) registrationCount.value=total
+  } catch {
+    if(!controller.signal.aborted) directoryUnavailable.value=true
+  }
+}, {immediate:true})
 
 function matchesSelectedApplication(applicationCode?: string | null) {
   return selectedApplicationCode.value === 'all' || applicationCode === selectedApplicationCode.value
@@ -2492,19 +2421,24 @@ async function handleUpdatePlatformUserProfile() {
   }
 }
 
+let ledgerRequest=0
 async function loadPlatformTransactionsLedger() {
   if (activeRole.value !== 'developer' && activeRole.value !== 'admin') return
+  const generation=++ledgerRequest
+  ledgerError.value=false
   isLoadingPlatformTransactionsLedger.value = true
+  platformTransactionsLedger.value=null
   try {
-    platformTransactionsLedger.value = await getPlatformTransactionsLedger({
+    const result = await getPlatformTransactionsLedger({
       page: platformLedgerPage.value,
       pageSize: platformLedgerPageSize.value,
       applicationCode: selectedApplicationCode.value === 'all' ? undefined : selectedApplicationCode.value,
     })
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : '加载全平台流水表失败')
+    if (generation===ledgerRequest) platformTransactionsLedger.value=result
+  } catch {
+    if (generation===ledgerRequest) ledgerError.value=true
   } finally {
-    isLoadingPlatformTransactionsLedger.value = false
+    if (generation===ledgerRequest) isLoadingPlatformTransactionsLedger.value = false
   }
 }
 
@@ -2533,7 +2467,7 @@ function functionDraftValue(row: CreditsAdminOverview['applicationFunctions'][nu
 
 function canEditFunctionDefaultPoints(row: CreditsAdminOverview['applicationFunctions'][number]) {
   return (
-    activeRole.value === 'developer' &&
+    authStore.policyEditingEnabled && activeRole.value === 'developer' &&
     selectedApplicationCode.value !== 'all' &&
     !!row.applicationCode &&
     row.status !== 'planned'
@@ -2581,8 +2515,9 @@ const functionColumns: DataTableColumns<CreditsAdminOverview['applicationFunctio
   {
     title: '默认积分',
     key: 'defaultPoints',
-    width: 230,
+    width: 150,
     render(row) {
+      if (!canEditFunctionDefaultPoints(row)) return String(row.defaultPoints ?? '—')
       return h(
         'div',
         { class: 'admin-function-points-cell' },
@@ -2646,9 +2581,13 @@ const customerColumns: DataTableColumns<CreditsCustomerProfile> = [
   {
     title: '客户',
     key: 'displayName',
-    minWidth: 180,
+    minWidth: 178,
     render(row) {
-      return row.username ? `${row.displayName} (${row.username})` : row.displayName
+      const label=row.username ? `${row.displayName} (${row.username})` : row.displayName
+      if (!canReadMembership.value || !row.hasCreditsAccount) return label
+      return h('div',{class:'customer-id'},[h('span',label),h(NButton,{
+        text:true,type:'primary',onClick:()=>emit('view-orders',String(row.userId)),
+      },{default:()=>'查看订单 · #'+row.userId})])
     },
   },
   {
@@ -2755,18 +2694,37 @@ const adminAuthorizationColumns: DataTableColumns<PlatformAdminPolicyOverride> =
 ]
 
 const developerAdminAuthorizationColumns = computed<DataTableColumns<PlatformAdminPolicyOverride>>(() =>
-  withPasswordManagementColumn(adminAuthorizationColumns),
+  authStore.staffProvisioningEnabled ? withPasswordManagementColumn(adminAuthorizationColumns) : [
+    adminAuthorizationColumns[0],
+    {title:'应用范围',key:'applications',render:row=>formatApplicationList(row.applications)},
+    {title:'权限',key:'reviewer',render:row=>row.reviewer ? '只读审核' : '管理员'},
+  ],
 )
-
-const visibleCustomerColumns = computed(() => companyCustomers.value
-  ? customerColumns.filter(column => !('key' in column) || !['enterpriseAccountRole', 'depositBalance', 'createdByUserId'].includes(String(column.key)))
-  : customerColumns)
+// Present the same authorized fields vertically on a phone, including the order action.
+const stackedCustomers = computed(() => phoneWidth.value && companyCustomers.value)
+function responsiveCustomers(columns:DataTableColumns<CreditsCustomerProfile>):DataTableColumns<CreditsCustomerProfile> {
+  if (!stackedCustomers.value) return columns
+  return [{
+    title:'客户资料',key:'profile',
+    render(row,index) {
+      return h('div',{class:'customer-stack'},columns.map(column => {
+        if (!('render' in column) || !column.render || typeof column.title !== 'string') return null
+        return h('div', [h('span',column.title), h('div', [column.render(row,index)])])
+      }))
+    },
+  }]
+}
+const visibleCustomerColumns = computed(() => customerColumns.filter(column => {
+  if (!('key' in column)) return true
+  if (!authStore.userProvisioningEnabled && column.key === 'actions') return false
+  return !companyCustomers.value || !['enterpriseAccountRole','depositBalance','createdByUserId'].includes(String(column.key))
+}))
 const developerCustomerColumns = computed<DataTableColumns<CreditsCustomerProfile>>(() =>
-  withDeveloperCustomerColumns(visibleCustomerColumns.value),
+  authStore.userProvisioningEnabled ? withDeveloperCustomerColumns(visibleCustomerColumns.value) : responsiveCustomers(visibleCustomerColumns.value),
 )
-const adminCustomerColumns = computed(() => authStore.isReadOnlyReviewer
+const adminCustomerColumns = computed(() => responsiveCustomers(authStore.isReadOnlyReviewer
   ? customerColumns.filter(column => 'key' in column && ['applicationCode', 'displayName', 'status'].includes(String(column.key)))
-  : visibleCustomerColumns.value)
+  : visibleCustomerColumns.value))
 
 const customerLedgerColumns: DataTableColumns<CustomerLedgerTransaction> = [
   {
@@ -2941,50 +2899,34 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
 <template>
   <main class="credits-admin-page theme-light" :class="`role-theme-${activeRole}`">
     <section class="admin-shell">
-      <header v-if="activeRole !== 'developer'" class="admin-hero">
-        <div class="admin-hero-copy">
-          <p class="admin-hero-kicker">Reusable Credits Platform Console</p>
-          <h1>欢迎使用 积分后台</h1>
-        </div>
-        <div class="admin-hero-actions">
-          <NButton type="primary" :loading="isLoading" @click="refreshOverview">
-            <template #icon>
-              <Icon icon="mdi:refresh" />
-            </template>
-            刷新实时数据
-          </NButton>
-        </div>
+      <header class="filter-bar">
+        <label v-if="!['developer-admins'].includes(activeDeveloperConsolePage) || activeRole!=='developer'">
+          应用范围
+          <select v-model="selectedApplicationCode" aria-label="应用范围">
+            <option v-for="option in applicationFilterOptions" :key="option.code" :value="option.code">{{ option.name }}</option>
+          </select>
+        </label>
+        <NButton v-if="!isGlobalCustomerChartsVisible()" :loading="isLoading || isLoadingPlatformTransactionsLedger"
+          @click="isGlobalLedgerChartsVisible() ? loadPlatformTransactionsLedger() : refreshOverview()">
+          <template #icon><Icon icon="mdi:refresh" /></template>刷新数据
+        </NButton>
       </header>
-
-      <nav v-if="visibleRoleTabs.length > 1" class="admin-tabs" aria-label="角色切换">
-        <button
-          v-for="tab in visibleRoleTabs"
-          :key="tab.value"
-          type="button"
-          class="admin-tab"
-          :class="{ active: activeRole === tab.value }"
-          @click="activeRole = tab.value"
-        >
-          <Icon :icon="tab.icon" />
-          <span class="admin-tab-label">{{ tab.label }}</span>
-          <span class="admin-tab-desc">{{ tab.description }}</span>
-        </button>
-      </nav>
 
       <NSpin :show="isLoading">
         <p v-if="lastError" class="admin-error">{{ lastError }}</p>
         <p v-if="interactionFeedback" class="admin-feedback">{{ interactionFeedback }}</p>
 
-        <SubscriptionBenefits v-if="authStore.staffRewardsEnabled && !authStore.isReadOnlyReviewer && activeRoleDashboardPage" />
+        <MembershipSummary v-if="refreshKey > 0 && activeRoleDashboardPage && selectedApplicationCode==='all' && canReadMembership"
+          :key="refreshKey" @orders="emit('view-orders')" />
         <section
           v-if="platformDashboard && activeRoleDashboardPage"
           :id="activeRole === 'developer' ? 'developer-dashboard' : 'admin-dashboard'"
           class="admin-dashboard-insights"
-          aria-label="系统概览、积分趋势与套餐占比"
+          aria-label="客户与积分概览"
         >
           <article class="admin-system-overview-card">
             <div class="admin-trend-head">
-              <h2>系统概览</h2>
+              <h2>客户与积分</h2>
             </div>
             <ul class="admin-system-overview-list">
               <li v-for="item in adminSystemOverviewList" :key="item.key">
@@ -3025,71 +2967,27 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
             <div ref="dashboardTrendChartRef" class="admin-trend-chart" />
           </article>
 
-          <article class="admin-plan-pie-card" aria-label="套餐占比">
+          <article v-if="dashboardPlanPieData.length" class="admin-plan-pie-card" aria-label="分应用历史套餐占比">
             <div class="admin-trend-head">
-              <h2>套餐占比</h2>
+              <h2>分应用历史套餐</h2>
             </div>
             <div ref="dashboardPlanPieChartRef" class="admin-plan-pie-chart" />
           </article>
 
-          <article class="admin-filter-band" aria-label="应用筛选">
-            <div class="admin-filter-current">
-              <p>当前筛选</p>
-              <strong>{{ selectedApplicationLabel }}</strong>
-              <span v-if="selectedApplicationCode === 'all'">跨应用平台视图</span>
-            </div>
-            <div class="admin-filter-options">
-              <button
-                v-for="item in applicationFilterOptions"
-                :key="item.code"
-                type="button"
-                class="admin-filter-chip"
-                :class="{ active: selectedApplicationCode === item.code }"
-                @click="selectedApplicationCode = item.code"
-              >
-                <span>{{ item.name }}</span>
-                <small>{{ item.statusText }}</small>
-              </button>
-            </div>
-          </article>
         </section>
 
-        <section
-          v-if="activeRole === 'developer' && activeDeveloperConsolePage === 'developer-dashboard'"
-          id="developer-account-controls"
-          class="admin-section"
-        >
-          <div class="admin-collapse-head">
-            <span>
-              <strong>账号与权限</strong><p>公司账户由用户自行注册。</p>
-              <small>所有者分别使用独立登录账号。创建账号、发布价格等重要操作可在操作记录中核查。</small>
-            </span>
-          </div>
-          <div class="admin-collapse-body">
-            <div class="admin-action-row" aria-label="开发者创建账号">
-              <NButton v-if="authStore.canCreateOwner" type="primary" @click="ownerRouter.push('/back-office/owners?create=1')">创建公司所有者</NButton>
-              <NButton type="primary" @click="openCreateAccountModal('admin')">
-                <template #icon>
-                  <Icon icon="mdi:account-tie-outline" />
-                </template>
-                创建 Admin
-              </NButton>
-              <NButton @click="openCreateAccountModal('user')">
-                <template #icon>
-                  <Icon icon="mdi:account-plus-outline" />
-                </template>
-                创建 User
-              </NButton>
-            </div>
-          </div>
+        <section v-if="activeRoleDashboardPage && activeRole==='developer' && (authStore.canCreateOwner || authStore.staffProvisioningEnabled || authStore.userProvisioningEnabled)" class="staff-actions">
+          <NButton v-if="authStore.canCreateOwner" secondary type="primary" @click="ownerRouter.push('/back-office/owners?create=1')">创建公司所有者</NButton>
+          <NButton v-if="authStore.staffProvisioningEnabled" @click="openCreateAccountModal('admin')">创建管理员</NButton>
+          <NButton v-if="authStore.userProvisioningEnabled" @click="openCreateAccountModal('user')">创建客户</NButton>
         </section>
 
         <template v-if="activeRole === 'developer'">
           <section v-if="activeDeveloperConsolePage === 'developer-admins'" id="developer-admins" class="admin-section">
             <div class="admin-collapse-head">
               <span>
-                <strong>管理员表</strong>
-                <small>{{ adminPolicyOverrides.length }} 条记录；查看 Admin 信息并配置公司管理员创建权限。</small>
+                <small v-if="adminsUnavailable" role="alert">管理员表暂不可用，请刷新重试。</small>
+                <small v-else>共 {{ adminPolicyOverrides.length }} 个账号 · 仅显示当前授权范围内的管理员和审核人员</small>
               </span>
             </div>
             <div class="admin-collapse-body">
@@ -3101,19 +2999,18 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
                 :single-line="false"
                 :pagination="compactTablePagination"
               />
-              <NEmpty v-else description="暂无公司管理员账号" />
+              <NEmpty v-else-if="!adminsUnavailable" description="暂无公司管理员账号" />
             </div>
           </section>
 
           <section v-if="activeDeveloperConsolePage === 'developer-customers'" id="developer-customers" class="admin-section">
             <div class="admin-collapse-head">
               <span>
-                <strong>客户表</strong>
                 <small :role="customerError ? 'alert' : 'status'">{{ customerHelp }}</small>
               </span>
             </div>
             <div class="admin-collapse-body">
-              <div v-if="filteredRegularUserProfiles.length && !authStore.isReadOnlyReviewer" class="customer-insights-grid">
+              <div v-if="!companyCustomers && filteredRegularUserProfiles.length && !authStore.isReadOnlyReviewer" class="customer-insights-grid">
                 <section class="customer-chart-panel" aria-label="客户积分充值排行">
                   <div class="admin-trend-head">
                     <h2>Top 5 积分充值客户</h2>
@@ -3147,6 +3044,7 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
                 :data="searchedRegularUserProfiles"
                 :loading="loadingCustomers"
                 :remote="companyCustomers"
+                :scroll-x="stackedCustomers ? undefined : authStore.isReadOnlyReviewer ? 460 : 760"
                 :bordered="false"
                 :single-line="false"
                 :pagination="customerPagination"
@@ -3157,8 +3055,8 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
           <section v-if="activeDeveloperConsolePage === 'developer-transactions'" id="developer-transactions" class="admin-section">
             <div class="admin-collapse-head">
               <span>
-                <strong>流水表</strong>
-                <small>{{ globalLedgerTransactionTotal }} 条记录；开发者查看全平台积分流水。</small>
+                <small v-if="ledgerError" role="alert">流水读取失败，请刷新重试。</small>
+                <small v-else>{{isLoadingPlatformTransactionsLedger ? '正在读取…' : globalLedgerTransactionTotal+' 条积分流水'}} · 仅显示所选范围内的积分变动</small>
               </span>
             </div>
             <div class="admin-collapse-body">
@@ -3177,11 +3075,11 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
                 </section>
               </div>
               <div class="admin-section-actions">
-                <NButton size="small" secondary @click="exportRows('developer-global-ledger', globalLedgerTransactions)">
+                <NButton v-if="globalLedgerTransactions.length" size="small" secondary @click="exportRows('developer-global-ledger', globalLedgerTransactions)">
                   <template #icon>
                     <Icon icon="mdi:download-outline" />
                   </template>
-                  导出
+                  导出本页
                 </NButton>
               </div>
               <NSpin :show="isLoadingPlatformTransactionsLedger">
@@ -3191,9 +3089,10 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
                   :data="globalLedgerTransactions"
                   :bordered="false"
                   :single-line="false"
+                  remote
                   :pagination="platformLedgerPagination"
                 />
-                <NEmpty v-else :description="isLoadingPlatformTransactionsLedger ? '正在加载流水表' : '暂无积分流水'" />
+                <NEmpty v-else-if="!ledgerError" :description="isLoadingPlatformTransactionsLedger ? '正在加载流水表' : '暂无积分流水'" />
               </NSpin>
             </div>
           </section>
@@ -3201,8 +3100,8 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
           <section v-if="activeDeveloperConsolePage === 'developer-billing'" id="developer-billing" class="admin-section">
             <div class="admin-collapse-head">
               <span>
-                <strong>跨应用功能计费配置 · {{ selectedApplicationLabel }}</strong>
-                <small>按当前应用筛选功能编码、计费模式、默认积分与状态。</small>
+                <strong>{{ selectedApplicationLabel }} · 功能计费标准</strong>
+                <small>查看功能编码、计费模式、默认积分与状态。</small>
               </span>
             </div>
             <div class="admin-collapse-body">
@@ -3227,12 +3126,11 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
           <section v-if="activeAdminConsolePage === 'admin-users'" id="admin-users" class="admin-section">
             <div class="admin-collapse-head">
               <span>
-                <strong>客户表</strong>
                 <small :role="customerError ? 'alert' : 'status'">{{ customerHelp }}</small>
               </span>
             </div>
             <div class="admin-collapse-body">
-              <div v-if="filteredRegularUserProfiles.length && !authStore.isReadOnlyReviewer" class="customer-insights-grid">
+              <div v-if="!companyCustomers && filteredRegularUserProfiles.length && !authStore.isReadOnlyReviewer" class="customer-insights-grid">
                 <section class="customer-chart-panel" aria-label="客户积分充值排行">
                   <div class="admin-trend-head">
                     <h2>Top 5 积分充值客户</h2>
@@ -3266,6 +3164,7 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
                 :data="searchedRegularUserProfiles"
                 :loading="loadingCustomers"
                 :remote="companyCustomers"
+                :scroll-x="stackedCustomers ? undefined : authStore.isReadOnlyReviewer ? 460 : 760"
                 :bordered="false"
                 :single-line="false"
                 :pagination="customerPagination"
@@ -3276,8 +3175,8 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
           <section v-if="activeAdminConsolePage === 'admin-transactions'" id="admin-transactions" class="admin-section">
             <div class="admin-collapse-head">
               <span>
-                <strong>流水表</strong>
-                <small>{{ globalLedgerTransactionTotal }} 条记录。{{ authStore.isReadOnlyReviewer ? '仅查看授权应用的积分流水。' : '公司管理员查看全平台积分流水。' }}</small>
+                <small v-if="ledgerError" role="alert">流水读取失败，请刷新重试。</small>
+                <small v-else>{{isLoadingPlatformTransactionsLedger ? '正在读取…' : globalLedgerTransactionTotal+' 条积分流水'}} · 仅显示所选范围内的积分变动</small>
               </span>
             </div>
             <div class="admin-collapse-body">
@@ -3296,11 +3195,11 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
                 </section>
               </div>
               <div class="admin-section-actions">
-                <NButton size="small" secondary @click="exportRows('admin-global-ledger', globalLedgerTransactions)">
+                <NButton v-if="globalLedgerTransactions.length" size="small" secondary @click="exportRows('admin-global-ledger', globalLedgerTransactions)">
                   <template #icon>
                     <Icon icon="mdi:download-outline" />
                   </template>
-                  导出
+                  导出本页
                 </NButton>
               </div>
               <NSpin :show="isLoadingPlatformTransactionsLedger">
@@ -3310,9 +3209,10 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
                   :data="globalLedgerTransactions"
                   :bordered="false"
                   :single-line="false"
+                  remote
                   :pagination="platformLedgerPagination"
                 />
-                <NEmpty v-else :description="isLoadingPlatformTransactionsLedger ? '正在加载流水表' : '暂无积分流水'" />
+                <NEmpty v-else-if="!ledgerError" :description="isLoadingPlatformTransactionsLedger ? '正在加载流水表' : '暂无积分流水'" />
               </NSpin>
             </div>
           </section>
@@ -3906,22 +3806,25 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
   color: var(--color-accent-blue, #2f6bff);
 }
 
-.admin-dashboard-insights {
-  display: grid;
-  grid-template-columns:
-    minmax(190px, 240px)
-    minmax(360px, 1fr)
-    minmax(280px, 360px)
-    minmax(190px, 240px);
-  gap: 12px;
-  margin-top: 12px;
-  align-items: stretch;
+.filter-bar,.filter-bar label,.staff-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:10px;
+  align-items:center;
 }
-
+.filter-bar {justify-content:space-between;color:#53657e;font-size:14px}
+.filter-bar select{padding:8px 12px;border:1px solid #cdd9ec;border-radius:8px;min-width:145px;background:white;color:#192b46;font:inherit}
+.admin-dashboard-insights {
+  display:grid;
+  grid-template-columns:minmax(260px, .85fr) minmax(0, 1.6fr);
+  gap:14px;
+  margin-bottom:14px;
+}
+.admin-plan-pie-card{grid-column:1/-1}
+:deep(.customer-id){display:grid;gap:6px;justify-items:start}
 .admin-system-overview-card,
 .admin-trend-card,
-.admin-plan-pie-card,
-.admin-filter-band {
+.admin-plan-pie-card {
   padding: 20px 24px;
   border: 0;
   border-top: 4px solid color-mix(in srgb, var(--role-accent) 68%, white);
@@ -4015,19 +3918,19 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
 }
 
 .admin-trend-chart {
-  min-height: 320px;
+  min-height: 238px;
   margin-top: 12px;
 }
 
 .admin-plan-pie-card {
   display: grid;
-  grid-template-rows: auto minmax(360px, 1fr);
+  grid-template-rows: auto minmax(275px, 1fr);
   min-height: 100%;
 }
 
 .admin-plan-pie-chart {
   height: 100%;
-  min-height: 420px;
+  min-height: 260px;
   margin-top: 8px;
 }
 
@@ -4061,95 +3964,6 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
   height: 300px;
   min-height: 300px;
   margin-top: 8px;
-}
-
-.admin-filter-band {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-}
-
-.admin-filter-current {
-  display: grid;
-  align-content: center;
-  gap: 4px;
-  min-height: 66px;
-  padding: 12px 14px;
-  border-left: 4px solid var(--role-accent);
-  border-radius: 10px;
-  background: var(--app-surface-soft);
-}
-
-.admin-filter-current p {
-  margin: 0;
-  color: var(--app-text-soft);
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.admin-filter-current strong {
-  font-size: 20px;
-  font-weight: 900;
-  line-height: 1.18;
-}
-
-.admin-filter-current span {
-  color: var(--app-text-soft);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.admin-filter-options {
-  display: grid;
-  gap: 10px;
-}
-
-.admin-filter-band + .admin-section {
-  margin-top: 0;
-}
-
-.admin-filter-chip {
-  display: grid;
-  gap: 2px;
-  width: 100%;
-  min-width: 0;
-  padding: 9px 12px;
-  border: 2px solid transparent;
-  border-radius: 10px;
-  background: var(--app-surface-soft);
-  color: var(--app-text);
-  text-align: left;
-  cursor: pointer;
-  font-family: inherit;
-  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
-}
-
-.admin-filter-chip:hover {
-  border-color: color-mix(in srgb, var(--role-accent) 34%, transparent);
-  background: color-mix(in srgb, var(--role-accent) 10%, var(--app-surface));
-}
-
-.admin-filter-chip span {
-  font-size: 13px;
-  font-weight: 900;
-}
-
-.admin-filter-chip small {
-  color: var(--app-text-soft);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.admin-filter-chip.active {
-  border-color: color-mix(in srgb, var(--role-accent) 88%, #0f172a);
-  background: var(--role-accent);
-  color: #fff;
-  box-shadow: 0 10px 24px color-mix(in srgb, var(--role-accent) 30%, transparent);
-  transform: translateY(-1px);
-}
-
-.admin-filter-chip.active small {
-  color: rgba(255, 255, 255, 0.82);
 }
 
 .admin-toggle-grid {
@@ -4312,6 +4126,7 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
 
 .admin-table-toolbar {
   display: flex;
+  gap: 10px;
   justify-content: flex-start;
   margin: -2px 0 12px;
 }
@@ -4732,6 +4547,9 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
   min-width: 0;
 }
 
+ .admin-shell :deep(.customer-stack){display:grid;gap:6px;font-size:13px;white-space:normal;overflow-wrap:anywhere}
+.admin-shell :deep(.customer-stack > div){display:grid;grid-template-columns:60px minmax(0,1fr);gap:8px}
+.admin-shell :deep(.customer-stack > div > span){color:#596a85}
 .ledger-summary {
   display: inline-flex;
   align-items: baseline;
@@ -4809,7 +4627,6 @@ const ledgerTransactionsColumns: DataTableColumns<CustomerLedgerTransaction> = [
   .admin-dashboard-insights,
   .customer-insights-grid,
   .ledger-insights-grid,
-  .admin-filter-band,
   .admin-rule-grid {
     grid-template-columns: minmax(0, 1fr);
   }

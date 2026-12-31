@@ -70,6 +70,8 @@ it("isolates owner reviews, prevents stale writes and keeps concurrent revisions
       expect((await post(headers, "/publication", {})).statusCode).toBe(403);
       expect((await app.inject({headers,url:base+"/publication"})).statusCode).toBe(403);
       expect((await app.inject({headers,url:base+"/receipts"})).statusCode).toBe(403);
+      expect((await app.inject({headers,url:base+"/summary"})).statusCode).toBe(403);
+      expect((await post(headers,"/receipts/search",{page:1})).statusCode).toBe(403);
     }
     const a = await login(owner), b = await login(partner);
     for (const headers of [a,b]) {
@@ -84,6 +86,13 @@ it("isolates owner reviews, prevents stale writes and keeps concurrent revisions
       });
     }
     expect((await post({...a, origin:"https://another.invalid"}, "/preview", proposal)).statusCode).toBe(403);
+    for (const headers of [a,b]) {
+      expect((await app.inject({headers,url:base+"/summary"})).statusCode).toBe(200);
+      expect((await post(headers,"/receipts/search",{page:1,state:"active"})).statusCode).toBe(200);
+      for (const bad of [{page:0},{page:1,search:"partial"},{page:1,state:"unknown"}])
+        expect((await post(headers,"/receipts/search",bad)).statusCode).toBe(400);
+      expect((await post({...headers,origin:"https://other.invalid"},"/receipts/search",{page:1})).statusCode).toBe(403);
+    }
     const review = async (input: MembershipProposal): Promise<SaveMembershipDraft> => {
       const r = await post(a, "/preview", input);
       expect(r.statusCode).toBe(200);

@@ -1,4 +1,8 @@
 // Verify the actual private original Vue console against disposable MySQL.
+import {SubscriptionCatalog} from '../dist/pricing/subscription-catalog.js';
+import {buildPrivateApp} from '../dist/private-api.js';
+import {PrepaidReviews} from '../dist/checkout/prepaid-reviews.js';
+import {PrepaidLedger} from '../dist/checkout/prepaid-ledger.js';
 import {createServer} from 'node:http';
 import {COMPANY_ISSUER} from '../dist/company/registry.js';
 import {ReferralProgram} from '../dist/referrals/program.js';
@@ -18,6 +22,13 @@ async function start(){app=await buildStaffApp(db,file);
   assert.equal((await app.inject({method:'POST',url})).statusCode,404);
  }
  await app.listen({host:'127.0.0.1',port:3198});}
+// Create the in-process service before setting the separate staff-only environment.
+await reset();await registerCompanyApplications(connection);
+const services=companyApplications.map(({application})=>({
+   issuer:COMPANY_ISSUER,application,token:randomBytes(32).toString('base64url'),identityMode:'company',
+   onboarding:'self_service',permissions:['commercial','bundles','provision','catalog'],
+ }));
+const fixture=await buildPrivateApp(db,services);
 const key=randomBytes(32), keyFile=join(directory,'totp.key');
 await writeFile(keyFile,key.toString('base64url'),{mode:0o600});
 Object.assign(process.env,{CREDITS_STAFF_REWARDS_ENABLED:'true',CREDITS_STAFF_TOTP_KEY_FILE:keyFile,CREDITS_STAFF_TOTP_ENROLLMENT_ORIGIN:origin,CREDITS_STAFF_CREATOR_ID:owner.id});
@@ -39,7 +50,7 @@ async function nextCode(id){
 // Intercept only an isolated .invalid origin. Chromium sees the real staff
 // cookie attributes and Vue assets. Fastify handles every request locally.
 async function checkCompanyOwners(){
- await app.close();
+ app.server.closeAllConnections();await app.close();
  delete process.env.CREDITS_STAFF_REWARDS_ENABLED;
  process.env.CREDITS_STAFF_MEMBERSHIP_PUBLICATION='true';
  const staff='https://staff.example.invalid';
@@ -73,7 +84,7 @@ async function checkCompanyOwners(){
    await enter('公司账号密码或操作员凭证',password);
    await enter('动态验证码',await nextCode(id));
    await click('登录积分后台');
-   await tab.getByRole('button',{name:'系统总览',exact:true}).waitFor();
+   await tab.getByRole('heading',{name:'系统总览',exact:true}).waitFor();
    assert.doesNotMatch(await tab.locator('body').innerText(),/代理商|代理管理|下级代理/);
  };
  await openLogin();
@@ -146,6 +157,19 @@ async function checkCompanyOwners(){
  await click('确认发布全站会员');
  await status.getByText('已发布 · 修订 1').waitFor();
  for(const total of ['20','57','108','204'])assert.ok((await status.innerText()).includes('¥'+total+'.00'));
+ // A synthetic transaction in the same disposable database, with no provider call.
+ const buyer={issuer:COMPANY_ISSUER,application:'simulation',subject:'disposable-subject-0'};
+ const provision=await fixture.inject({method:'POST',url:'/v1/customer',
+     headers:{authorization:'Bearer '+services.find(s=>s.application===buyer.application).token},
+     payload:{subject:buyer.subject,action:'provision'}});
+ assert.equal(provision.statusCode,200);
+
+ const reviews=new PrepaidReviews(db,Date.now,true);
+ const {quote,digest}=await reviews.run(buyer,{action:'review',months:12,locale:'zh'});
+ await reviews.run(buyer,{action:'confirm',id:quote.id,agreed:true,digest});
+ const ledger=new PrepaidLedger(db);
+ await ledger.record(buyer,{id:quote.id,paidAt:Date.now(),reference:randomUUID(),currency:'CNY',
+   amountMinor:20400,conflictReview:'excluded'});
  await click('审核撤回');
  assert.equal(await status.getByRole('checkbox').isChecked(),false);
  await status.getByLabel('操作原因').fill('仅限隔离测试环境撤回');
@@ -153,13 +177,51 @@ async function checkCompanyOwners(){
  await click('确认撤回全站会员');
  await status.getByText('全站会员尚未发布').waitFor();
  checks.push('Named MFA owner published and withdrew all four test terms with independent confirmations.');
- await tab.getByRole('button',{name:'分应用方案',exact:true}).click();
- await tab.getByRole('button',{name:'仅保存草稿',exact:true}).waitFor();
- await tab.getByRole('button',{name:'审核并发布价格',exact:true}).waitFor();
+ await click('历史方案');
+ await tab.getByText(/分应用价格仅供查阅/).waitFor();
+ assert.equal(await tab.getByRole('button',{name:/仅保存草稿|审核并发布价格/}).count(),0);
  await tab.locator('[aria-label="管理产品"] option').nth(2).waitFor({state:'attached'});
  assert.equal(await tab.locator('details.benefits, section.referrals').count(),0);
+ await tab.getByText(/¥29(?:.00)?/).first().waitFor();
+ await click('系统总览');
+ const summary=tab.getByRole('region',{name:'全站会员概览'});
+ await summary.getByText('¥204.00').waitFor();
+ await verifyCount(tab,'注册客户数','2');
+ await verifyCount(tab,'积分客户数','1');
+ await click('客户表');
+ const row=tab.getByRole('row').filter({hasText:'River'});
+ await row.getByRole('button',{name:/查看订单/}).click();
+ const orders=tab.getByRole('region',{name:'全站会员订阅记录'});
+ await orders.locator('summary').filter({hasText:/12 个月 · ¥204.00 · 有效/}).click();
+ await orders.getByText(quote.id,{exact:false}).waitFor();
+ assert.match(await orders.getByLabel('订单号或客户编号').inputValue(),/^[1-9][0-9]*$/);
+ const now=Date.now();
+ await ledger.cancellation(buyer,quote.id,randomUUID(),{requestedAt:now,terminatedAt:now,cause:'customer',returnedMinor:750});
+ await orders.getByLabel('筛选订单').selectOption('reviewed');
+ await orders.locator('summary').filter({hasText:'已停服'}).click();
+ await orders.getByText(/复核 · 全额退款/).waitFor();
+ await orders.getByText(/已记录退回 ¥7.50.*当时待退 ¥196.50/).waitFor();
+ await tab.screenshot({path:'artifacts-owners/order-review.png',fullPage:true});
+ await orders.getByLabel('订单号或客户编号').fill('invalid');
+ await click('查询订单');
+ await orders.getByText('请输入完整的订单号或数字客户编号。').waitFor();
+ assert.equal(await orders.locator('summary').count(),0);
+ await click('重置');
+ await orders.getByLabel('订单号或客户编号').fill(quote.id);
+ await click('查询订单');
+ await orders.getByText(/共 1 笔/).waitFor();
+ assert.ok(!tab.url().includes(quote.id));
+ checks.push('Registered and provisioned counts, paid customer drill-down, payment, refund review and order search agree.');
+ await tab.context().clearCookies();
+ await click('重置');
+ await tab.waitForURL(staff+'/back-office/login');
+ assert.equal(await tab.getByRole('region',{name:'全站会员订阅记录'}).count(),0);
+ checks.push('An expired session at the dashboard root returns to sign-in and clears the order view.');
  await tab.close();
  checks.push('Company-password fixture. Original owner links and invites with separate temporary password. Mobile partner activates, signs in again, sees pricing and cannot open creation. No agent menu.');
+}
+async function verifyCount(tab,metric,value){
+ await tab.locator('.admin-system-overview-list li').filter({hasText:metric}).getByText(value,{exact:true}).waitFor();
 }
 async function signIn(id,credential,enroll=false){
  await page.goto(origin+'/back-office/login');
@@ -188,11 +250,47 @@ await new Promise(resolve=>directoryFixture.listen(0,'127.0.0.1',resolve));
 process.env.CREDITS_STAFF_DIRECTORY_ORIGIN='http://127.0.0.1:'+directoryFixture.address().port;
 process.env.CREDITS_STAFF_DIRECTORY_TOKEN=readKey;
 try{
- await reset();await registerCompanyApplications(connection);await start();browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1400,height:1000}});page.on('pageerror',e=>errors.push(String(e)));page.on('request',r=>{if(!r.url().startsWith(origin)&&!r.url().startsWith('data:'))externalRequests.push(r.url().split('?')[0]);});page.setDefaultTimeout(10000);await signIn(owner.id,owner.token,true);await signIn(owner.id,owner.token);
+ await start();browser=await chromium.launch({headless:true});page=await browser.newPage({viewport:{width:1400,height:1000}});page.on('pageerror',e=>errors.push(String(e)));page.on('request',r=>{if(!r.url().startsWith(origin)&&!r.url().startsWith('data:'))externalRequests.push(r.url().split('?')[0]);});page.setDefaultTimeout(10000);await signIn(owner.id,owner.token,true);await signIn(owner.id,owner.token);
+ await verifyCount(page,'注册客户数','2');
+ await verifyCount(page,'积分客户数','0');
+ // A transport failure on the separately authorized publication endpoint
+ // must not make it look as if there are no drafts or no published offer.
+ const unavailableStatus='**/api/v1/platform/pricing/membership/publication';
+ await page.route(unavailableStatus,r=>r.fulfill({status:503,body:'{}',contentType:'application/json'}));
+ await page.getByRole('button',{name:'定价与收费方案'}).click();
+ await page.getByText(/发布状态暂不可用/).waitFor();
+ await page.getByRole('region',{name:'全站会员方案概览'}).waitFor();
+ assert.equal(await page.getByText('全站会员尚未发布').count(),0);
+ await page.unroute(unavailableStatus);
+ await page.getByRole('button',{name:'重新载入',exact:true}).click();
+ await page.getByText('全站会员尚未发布').waitFor();
+ await page.getByRole('button',{name:'系统总览',exact:true}).click();
+ checks.push('Draft review stays available during a publication outage without misreporting a sale state.');
+ await page.getByRole('region',{name:'全站会员概览'}).getByText('¥0.00').waitFor();
+ assert.equal(await page.getByRole('button',{name:/创建 User|代理商/}).count(),0);
+ await page.setViewportSize({width:375,height:812});
+ await page.getByRole('button',{name:'菜单',exact:true}).waitFor();
+ assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth&&document.querySelector('.back-office-content').getBoundingClientRect().top<160));
+ await page.getByLabel('应用范围').selectOption('simulation');
+ await page.getByRole('region',{name:'全站会员概览'}).waitFor({state:'hidden'});
+ await page.getByLabel('应用范围').selectOption('all');
+ await verifyCount(page,'注册客户数','2');
+ await page.setViewportSize({width:1400,height:1000});
+ unavailable=true;
+ await page.getByRole('button',{name:'刷新数据'}).click();
+ await verifyCount(page,'注册客户数','暂不可用');
+ unavailable=false;
+ await page.getByRole('button',{name:'刷新数据'}).click();
+ await verifyCount(page,'注册客户数','2');
+ checks.push('Compact phone dashboard distinguishes free signups, unavailable directory, credits and all-site membership.');
  const member={subject:'demo-customer',code:'ABCD0123ABCD0123',source:null,joinedAt:Date.now()};
  const program=new ReferralProgram(db);
  await program.register(member);
- await page.getByText('赠送订阅与用量管理',{exact:true}).click();
+ await page.getByRole('button',{name:'邀请与佣金',exact:true}).click();
+ await page.getByText(/全站会员仅限直接邀请/).waitFor();
+ await page.getByText(/佣金安全期 · 当前/).waitFor();
+ assert.equal(await page.getByLabel('调整对象').count(),0);
+ await page.getByRole('button',{name:'赠送与用量',exact:true}).click();
  const gifts=page.locator('details.benefits');
  await gifts.getByText(/用量和存储规则只影响新报价和新赠送/).waitFor();
  await gifts.getByLabel('操作依据').fill('Synthetic demonstration grant');
@@ -206,9 +304,9 @@ try{
  await gifts.getByRole('button',{name:'确认操作'}).click();
  await gifts.getByText(/已记录。请核对/).waitFor();
  assert.ok((await program.profile(member.subject)).usage.some(u=>u.active&&u.kind==='complimentary'&&u.through>Date.now()+55*86400000));
- await page.getByText('赠送订阅与用量管理',{exact:true}).click();
+ await page.getByRole('button',{name:'系统总览',exact:true}).click();
  checks.push('Owner grants two calendar months to a registered account through the console.');
- await page.getByRole('button',{name:'创建 User',exact:true}).click();const modal=page.getByRole('dialog');await modal.waitFor();for(const label of ['接入应用','订阅计划','初始积分'])assert.equal(await modal.getByText(label,{exact:true}).count(),0);await modal.getByText('一个公司账号可进入各个应用',{exact:false}).waitFor();await modal.getByRole('button',{name:'取消',exact:true}).click();await modal.waitFor({state:'hidden'});checks.push('Original User dialog has no app, plan or initial-credit assignment; paid access remains separate.');
+ assert.equal(await page.getByRole('button',{name:'创建 User',exact:true}).count(),0);
  const createButton=page.getByRole('button',{name:'创建公司所有者',exact:true});
  await createButton.click();
  await page.getByLabel('新所有者账号',{exact:true}).fill('second-owner');
@@ -234,16 +332,39 @@ try{
  await page.getByLabel('账号',{exact:true}).waitFor();
  await signIn('second-owner',partner,true);
  await signIn('second-owner',partner);
+ await verifyCount(page,'注册客户数','2');
+ await page.getByRole('region',{name:'全站会员概览'}).getByText('¥0.00').waitFor();
  assert.equal(await createButton.count(),0);
+ const ownerRead=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/platform/owner-administration');
  await page.goto(origin+'/back-office/owners?create=1');
+ assert.equal((await ownerRead).status(),200);
+ await page.getByRole('heading',{name:'所有者与操作记录',level:1,exact:true}).waitFor();
  await page.getByRole('cell',{name:'Second Owner',exact:true}).waitFor();
  assert.equal(await page.getByLabel('新所有者账号').count(),0);
  assert.equal(await createButton.count(),0);
  assert.equal(await page.locator('body').innerText().then(t=>t.includes('创建公司所有者')),false);
  checks.push('One-time QR and independent credential cleared. Fresh-code partner sign-in succeeds. Dashboard and direct URL omit creation.');
- const base=companyApplications[0].priceProductCode;const response=await page.evaluate(async({base,key1,key2})=>{const call=async(path,payload)=>{const r=await fetch('/api/v1/platform/pricing/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});if(!r.ok)throw Error('Fixture API failed '+r.status);return(await r.json()).data;};const price='29.00',draft=await call('versions',{idempotencyKey:key1,productCode:base,label:'Named-owner fixture',billingType:'subscription',unit:'month',price,expectedRevision:0,scenario:{retailPrice:price,salesVolume:'1',monthlyFixedCost:'0',supportMinutes:'1',supportHourlyCost:'60',paymentFixedFee:'0',paymentFeeBps:0,taxReserveBps:0,refundReserveBps:0,targetMarginBps:6000,expenses:[]},validUntil:Date.now()+86400000,evidenceNote:'Explicit synthetic browser fixture costs; not a live company price',terms:{schemaVersion:2,model:'subscription',intervalMonths:1,available:true,trial:{enabled:false,days:0},renewal:'manual'}});await call('products/'+encodeURIComponent(base)+'/publish',{intervalMonths:1,priceVersionId:draft.priceVersionId,expectedPublishedId:null,note:'Partner confirmed fixture publication',idempotencyKey:key2});return draft.priceVersionId;},{base,key1:randomUUID(),key2:randomUUID()});assert.match(response,/^[a-f0-9-]{36}$/);
- await page.getByRole('button',{name:'刷新记录',exact:true}).click();await page.getByRole('cell',{name:'发布价格',exact:false}).waitFor();assert.ok((await page.locator('body').innerText()).includes('¥29.00'));await page.getByLabel('按操作者筛选',{exact:true}).selectOption('second-owner');await page.getByText('共3条',{exact:false}).waitFor();checks.push('Actual price draft/publication appears under the partner with period, amount and independent actor filtering.');
- await page.screenshot({path:'artifacts-owners/original-owner-audit.png',fullPage:true});await app.close();await start();await signIn('second-owner',partner);await page.getByRole('button',{name:'所有者与操作记录',exact:true}).click();await page.getByRole('cell',{name:'发布价格',exact:false}).waitFor();checks.push('Both named owner authority and actual MySQL audit history survive a service restart.');
+ // Seed a historical contract through the fixture, then verify the staff API blocks legacy writes.
+ const base=companyApplications[0].priceProductCode,price='29.00';
+ const historic={productCode:base,label:'Named-owner fixture',billingType:'subscription',unit:'month',price,expectedRevision:0,scenario:{retailPrice:price,salesVolume:'1',monthlyFixedCost:'0',supportMinutes:'1',supportHourlyCost:'60',paymentFixedFee:'0',paymentFeeBps:0,taxReserveBps:0,refundReserveBps:0,targetMarginBps:6000,expenses:[]},validUntil:Date.now()+86400000,evidenceNote:'Explicit synthetic browser fixture costs; not a live company price',terms:{schemaVersion:2,model:'subscription',intervalMonths:1,available:true,trial:{enabled:false,days:0},renewal:'manual'}};
+ const catalog=new SubscriptionCatalog(db);
+ const draft=await catalog.createDraft('second-owner',randomUUID(),historic);
+ await catalog.publish('second-owner',randomUUID(),base,1,draft.priceVersionId,null,'Synthetic historical fixture');
+ for(const [path,body] of [
+   ['versions',{...historic,expectedRevision:1}],
+   ['referrals',{scope:'discount',bps:1700,expectedRevision:0,reviewed:true,reason:'Legacy rate change forbidden'}],
+   ['products/'+encodeURIComponent(base)+'/publish',{intervalMonths:1,priceVersionId:draft.priceVersionId,
+      expectedPublishedId:null,note:'Denied publication'}],
+   ['bundles/versions',{expectedRevision:0,rule:{applications:owner.applications,intervalMonths:1,discountBps:100,
+      available:true,label:'Test',evidenceNote:'Disposable fixture',validUntil:historic.validUntil}}],
+ ]){
+   const code=await page.evaluate(async({path,payload})=>(await fetch('/api/v1/platform/pricing/'+path,
+     {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)})).status,
+     {path,payload:{...body,idempotencyKey:randomUUID()}});
+   assert.equal(code,403,path);
+ }
+ await page.getByRole('button',{name:'刷新记录',exact:true}).click();await page.getByRole('cell',{name:'发布价格',exact:false}).waitFor();assert.ok((await page.locator('body').innerText()).includes('¥29.00'));await page.getByLabel('按操作者筛选',{exact:true}).selectOption('second-owner');await page.getByText('共3条',{exact:false}).waitFor();checks.push('Legacy writes denied. Historical price draft/publication appears under the partner with period, amount and independent actor filtering.');
+ await page.screenshot({path:'artifacts-owners/original-owner-audit.png',fullPage:true});app.server.closeAllConnections();await app.close();await start();await signIn('second-owner',partner);await page.getByRole('button',{name:'所有者与操作记录',exact:true}).click();await page.getByRole('cell',{name:'发布价格',exact:false}).waitFor();checks.push('Both named owner authority and actual MySQL audit history survive a service restart.');
  const table=page.getByRole('button',{name:'客户表',exact:true});
  await table.click();
  await page.getByText('共 2 位客户',{exact:false}).waitFor();
@@ -268,7 +389,9 @@ try{
  await page.getByText('Customer 26 (Cu***@example.test)',{exact:true}).waitFor();
  await page.getByRole('button',{name:'系统总览',exact:true}).click();
  checks.push('The existing customer table shows free registrations once, searches and recovers from a failed read without provisioning.');
+ const[counts]=await connection.query('select count(*) n from users');assert.equal(Number(counts[0].n),0);
+ extraRows=false;
  await checkCompanyOwners();
- const[counts]=await connection.query('select count(*) n from users');assert.equal(Number(counts[0].n),0);assert.deepEqual(errors,[]);assert.deepEqual(externalRequests,[]);passed=true;
+ assert.deepEqual(errors,[]);assert.deepEqual(externalRequests,[]);passed=true;
 }catch(e){failure='Failed after '+checks.length+' completed checks';throw e;}
-finally{directoryFixture.close();Date.now=realNow;await writeFile('artifacts-owners/report.json',JSON.stringify({status:passed?'passed':'failed',mode:'actual_private_original_vue',checks,errors,externalRequests,failure,identities:'disposable fixtures only',liveOwnerCreated:false},null,2)+'\n');await browser?.close();await app?.close();await db.close();await connection.end();await rm(directory,{recursive:true,force:true});}
+finally{directoryFixture.close();Date.now=realNow;await writeFile('artifacts-owners/report.json',JSON.stringify({status:passed?'passed':'failed',mode:'actual_private_original_vue',checks,errors,externalRequests,failure,identities:'disposable fixtures only',liveOwnerCreated:false},null,2)+'\n');await browser?.close();await fixture.close();await app?.close();await db.close();await connection.end();await rm(directory,{recursive:true,force:true});}

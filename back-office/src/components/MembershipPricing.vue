@@ -11,6 +11,7 @@ export type MembershipEditor = {
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { request } from '@/api/http'
+import MembershipOrders from './MembershipOrders.vue'
 
 type Product = { application: string; name: string }
 type Expense = {
@@ -44,17 +45,6 @@ const props=defineProps<{products:Product[]; policy:MembershipEditor}>()
 type Summary = {
   versionId:string; revision:number; termsVersion:string; fingerprint:string; discountBps:number
   totals:{months:number;totalMinor:string}[]; blocked:string|null; validUntil:number
-}
-type Receipt = {id:string; customerId:string; termsVersion:string; amountMinor:string; months:string;
-  starts:number; ends:number; paidAt:number; cancelledAt:number|null; refundReview:number}
-type History = {available:boolean; page:number; total:number; asOf:number; rows:Receipt[]}
-const receipts=ref<History>()
-const chinaTime=(value:number)=>new Date(Number(value)).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})
-function loadReceipts(page=1){
-  return run(async()=>{
-    const result=await request.get<{data:History}>(endpoint+'/receipts',{params:{page}})
-    receipts.value=result.data
-  })
 }
 type Publication = {schemaReady:boolean; sequence:number; active:Summary|null; candidate:Summary|null; canPublish:boolean}
 const publication=ref<Publication>()
@@ -177,13 +167,13 @@ function openLatest(){
 async function load(){
   dismiss()
   publication.value=undefined
-  receipts.value=undefined
-  const [history,status]=await Promise.all([
+  const [history,status]=await Promise.allSettled([
     request.get<{data:Revision[]}>(endpoint),
     request.get<{data:Publication}>(endpoint+'/publication'),
   ])
-  versions.value=history.data
-  publication.value=status.data
+  if(history.status==='rejected') throw history.reason
+  versions.value=history.value.data
+  publication.value=status.status==='fulfilled'?status.value.data:undefined
   openLatest()
 }
 function refresh(){
@@ -234,12 +224,13 @@ onMounted(refresh)
   <section aria-label="全站会员草稿" class="membership">
     <div class="row">
       <div><h3>全站会员 · 按期预付</h3>
-        <p>包含全部应用，一次付清，手动续订。{{ versions.length ? '最新修订 '+versions[0].revision : '尚无已保存的草稿' }}</p>
+        <p>包含全部应用，一次付清，手动续订。{{ !ready ? '' : versions.length ? '最新修订 '+versions[0].revision : '尚无已保存的草稿' }}</p>
       </div>
       <button type="button" :disabled="busy" @click="refresh">重新载入</button>
     </div>
     <p v-if="error" role="alert" class="warn">{{ error }}</p>
     <p v-if="message" role="status" class="good">{{ message }}</p>
+    <p v-if="ready && !busy && !publication" role="alert" class="warn">发布状态暂不可用。下方仅显示草稿，请重新载入后再核对发布状态。</p>
     <section v-if="publication" aria-label="全站会员发布状态" class="publication">
       <div class="row">
         <h4>{{ current ? '已发布 · 修订 '+current.revision : '全站会员尚未发布' }}</h4>
@@ -295,28 +286,7 @@ onMounted(refresh)
       </div>
       <p class="explain">仅限直接邀请的首次付款。佣金按首月实付金额计算，续订不计佣。每人奖励一个优惠月，已预付的服务期结束后连续计时，停订不顺延。</p>
     </section>
-    <section v-if="publication?.schemaReady" aria-label="全站会员订阅记录">
-      <div class="row"><h4>客户订阅记录 · 全站会员</h4>
-        <button type="button" :disabled="busy" @click="loadReceipts()">{{ receipts?'刷新订单':'查看已付款订单' }}</button>
-      </div>
-      <p v-if="receipts && !receipts.available">订单暂不可用，请核对账务数据表。</p>
-      <template v-else-if="receipts">
-        <p>共 {{ receipts.total }} 笔 · 按整笔实付计一次。时间为北京时间，退款复核不代表已退款。</p>
-        <details v-for="r in receipts.rows" :key="r.id">
-          <summary>客户 #{{ r.customerId }} · {{ r.months }} 个月 · {{ money(r.amountMinor) }} ·
-            {{ r.cancelledAt ? '已停服' : r.starts>receipts.asOf ? '待生效' : r.ends>receipts.asOf ? '有效' : '已到期' }}
-            {{ r.refundReview ? ' · 有退款复核记录' : '' }}</summary>
-          <p>订单 {{ r.id }} · 条款 {{ r.termsVersion }}</p>
-          <p>付款 {{ chinaTime(r.paidAt) }} · 服务期 {{ chinaTime(r.starts) }} 至 {{ chinaTime(r.ends) }}</p>
-          <p v-if="r.cancelledAt">停服 {{ chinaTime(r.cancelledAt) }}</p>
-        </details>
-        <div v-if="receipts.total>20" class="row">
-          <button type="button" :disabled="busy || receipts.page===1" @click="loadReceipts(receipts.page-1)">上一页</button>
-          <span>第 {{ receipts.page }} 页</span>
-          <button type="button" :disabled="busy || receipts.page*20>=receipts.total" @click="loadReceipts(receipts.page+1)">下一页</button>
-        </div>
-      </template>
-    </section>
+    <MembershipOrders v-if="publication?.schemaReady" embedded />
     <form v-if="ready" @submit.prevent="calculate">
       <fieldset :disabled="busy">
         <h4>售价与成本依据</h4>

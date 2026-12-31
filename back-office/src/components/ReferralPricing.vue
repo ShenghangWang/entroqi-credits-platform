@@ -3,6 +3,7 @@ import {computed, onMounted, ref, watch} from 'vue'
 import ReferralControls from './ReferralControls.vue'
 import {request} from '@/api/http'
 
+defineProps<{company?:boolean}>()
 type Rate={bps:number;revision:number}
 type Payout={id:string;payeeId:string;amountMinor:string;state:string;requestedAt:number;actor?:string;reference?:string}
 type Settings={
@@ -94,7 +95,8 @@ onMounted(reload)
 <template>
 <section class="referrals" aria-labelledby="ref-title">
   <header><h3 id="ref-title">推荐奖励与直接推荐佣金</h3><button type="button" :disabled="busy" @click="reload">刷新规则</button></header>
-  <p>用户可以在注册时填写邀请码，也可以在个人中心补填一次。保存后不能更换。每人首次接受邀请时，若减免比例大于 0，邀请人可获得一个优惠月。每个服务月最多使用一份，季付和年付按月分摊，组合订阅先计算组合优惠。已确认的订单价格不变。</p>
+  <p v-if="company">全站会员仅限直接邀请的首次付款。优惠月和首月佣金比例由「定价与收费方案」管理，个人资格与实际发放分别审核。历史结算不改变会员报价。</p>
+  <p v-else>用户可以在注册时填写邀请码，也可以在个人中心补填一次。保存后不能更换。每人首次接受邀请时，若减免比例大于 0，邀请人可获得一个优惠月。每个服务月最多使用一份，季付和年付按月分摊，组合订阅先计算组合优惠。已确认的订单价格不变。</p>
   <ReferralControls :owner="true" @personal="reload"/>
   <details v-if="data"><summary>佣金安全期 · 当前 {{data.safety.days}} 天</summary>
     <p>从付款次日零时按北京时间计算。安全期结束后仍须核实交易不可退款、无争议。变更只影响新报价。</p>
@@ -105,7 +107,7 @@ onMounted(reload)
       <button class="primary" :disabled="!holdConfirmed||days===data.safety.days">保存安全期</button>
     </fieldset></form>
   </details>
-  <form v-if="data&&selected" @submit.prevent="save">
+  <form v-if="!company&&data&&selected" @submit.prevent="save">
     <fieldset :disabled="busy">
       <label>调整对象<select v-model="scope"><option value="discount">用户推荐奖励</option><option value="member-rate">默认佣金</option>
         <option v-for="a in data.members" :key="a.code" :value="'member-'+a.code">{{a.code}} · {{a.revision?'单独设置':'默认'}} {{rate(a.bps)}}</option>

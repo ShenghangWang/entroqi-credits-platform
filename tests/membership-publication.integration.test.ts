@@ -126,6 +126,21 @@ it("only quotes a reviewed catalog, protects customer confirmations and logs a s
     const attempts=await Promise.all([ledger.record(buyer,event),ledger.record(buyer,event)]);
     expect(attempts.map(r=>r.replay).sort()).toEqual([false,true]);
     expect(await pub.receipts(1)).toMatchObject({total:1,rows:[{id:event.id,amountMinor:"20400",months:"12",cancelledAt:null}]});
+    const reports = (now:number) => new MembershipPublication(db,()=>now);
+    const tomorrow = Math.floor((event.paidAt+28800000)/86400000+1)*86400000-28800000;
+    expect(await reports(tomorrow-1).summary()).toMatchObject({available:true,activeCustomers:1,todayOrders:1,grossMinor:"20400",reviewedOrders:0});
+    expect(await reports(tomorrow).summary()).toMatchObject({activeCustomers:1,todayOrders:0,grossMinor:"0"});
+    const byOrder=await pub.receipts(1,{search:event.id,state:"active"});
+    expect(byOrder).toMatchObject({total:1,rows:[{id:event.id,reviews:[]}]});
+    const customer=String((byOrder.rows?.[0] as {customerId?:string}).customerId);
+    expect(await pub.receipts(1,{search:customer})).toMatchObject({total:1});
+    expect(await pub.receipts(1,{search:randomUUID()})).toMatchObject({total:0});
+    expect(await pub.receipts(2)).toMatchObject({total:1,rows:[]});
+    expect(await reports(quote.term.start-1).receipts(1,{state:"scheduled"})).toMatchObject({total:1});
+    expect(await reports(quote.term.end).receipts(1,{state:"expired"})).toMatchObject({total:1});
+    expect(await reports(quote.term.end).summary()).toMatchObject({activeCustomers:0});
+    expect(JSON.stringify(byOrder)).not.toContain(event.reference);
+    expect(JSON.stringify(byOrder)).not.toContain(subject);
     const entries=await db.query<{allocation:{lines:{items:{amountMinor:string}[]}[]}|string}>(
       "select allocation from membership_funding where review_id=$1",[event.id]);
     const raw=entries.rows[0]!.allocation;
@@ -147,6 +162,15 @@ it("only quotes a reviewed catalog, protects customer confirmations and logs a s
     await ledger.record(buyer,event);
     for (const app of apps) expect((await balance(db,subject,app,now)).active).toBe(false);
     expect(await pub.receipts(1)).toMatchObject({total:1,rows:[{id:event.id,refundReview:1}]});
+    await ledger.cancellation(buyer,event.id,randomUUID(),{requestedAt:now,terminatedAt:now,cause:"customer",returnedMinor:750});
+    const reviewed=await pub.receipts(1,{search:customer,state:"reviewed"});
+    expect(reviewed).toMatchObject({total:1,rows:[{id:event.id,refundReview:1}]});
+    expect(reviewed.rows?.[0]?.reviews).toHaveLength(2);
+    expect(reviewed.rows?.[0]?.reviews).toContainEqual(expect.objectContaining({basis:"full",requestedAt:String(now),terminatedAt:String(now),targetMinor:"20400",returnedMinor:"750",dueMinor:"19650"}));
+    expect(JSON.stringify(reviewed)).not.toMatch(/evidence|consent|payment_ref|cause|subject/);
+    expect(await reports(tomorrow-1).summary()).toMatchObject({activeCustomers:0,todayOrders:1,grossMinor:"20400",reviewedOrders:1});
+    expect(await pub.receipts(1,{state:"active"})).toMatchObject({total:0});
+    expect(await pub.receipts(1,{state:"stopped"})).toMatchObject({total:1});
     const audit=await listAudit(db,apps,1,50,owner,true);
     expect(audit.rows.filter(r=>r.action==="pricing.membership_published")).toHaveLength(3);
     expect(audit.rows.filter(r=>r.action==="pricing.membership_withdrawn")).toHaveLength(2);

@@ -270,6 +270,7 @@ export interface PlatformTransactionsLedger {
 export interface PlatformDashboardMetricSet {
   linkedCustomerCount: number
   customerAccountCount: number
+  creditCustomersByApplication?: Record<string, number>
   activeLeadCount: number
   openTicketCount: number
   draftSettlementCount: number
@@ -319,6 +320,8 @@ export interface PlatformDashboard {
 }
 
 export interface PlatformAdminPolicyOverride {
+  applications?: string[]
+  reviewer?: boolean
   userId: string
   username: string
   displayName: string
@@ -543,6 +546,12 @@ function normalizeCreditsApplicationFunction(
     ...item,
     defaultPoints: parseCreditsNumber(item.defaultPoints),
   }
+}
+
+export async function getRegistrationCount(application:string, signal:AbortSignal) {
+  const result = await request.post<ApiResponse<{total:number}>>('/platform/customers',
+    {countOnly:true, ...(application === 'all' ? {} : {application})}, {signal})
+  return unwrapApiResponse(result).total
 }
 
 export async function getCustomerPage(application: string, page: number, search: string, signal: AbortSignal) {

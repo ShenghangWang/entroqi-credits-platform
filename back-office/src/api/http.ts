@@ -55,10 +55,8 @@ http.interceptors.response.use(
 
       switch (status) {
         case 401:
-
-
-          if (!['/back-office/login', '/back-office/recovery', '/back-office'].includes(window.location.pathname)) {
-            window.location.href = '/back-office/login'
+          if (!['/back-office/login', '/back-office/recovery'].includes(window.location.pathname)) {
+            window.location.replace('/back-office/login')
           }
           break
         case 403:

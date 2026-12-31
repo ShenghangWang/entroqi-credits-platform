@@ -112,6 +112,14 @@ The authenticated staff pricing page owns one all-application catalog. Its publi
 
 The private service can opt in to published-only reviews separately. Require the exact current publication and never fall back to drafts, individual sales or bundles. Suppress standalone catalog responses. Both publication and customer review are independent of payment activation. An isolated rehearsal may still read an unpublished test draft.
 
+### Staff membership reporting
+
+On the dedicated company staff host keep previous per-app offers, bundles, grant history and their audit events available for investigation. Expose only the all-app membership for new pricing. Reject old catalog changes at the server even for an owner. Standalone installations keep the original catalog workflow. Keep payment activation separate.
+
+Use the existing customer directory for registration counts within the same application filter and staff scope as the customer table. Never infer registered people from the number of wallets, or create a wallet on read. If the directory cannot answer, report that the count is unavailable.
+
+Only an owner with pricing read and write access to every application can read membership figures and orders. Count each funded receipt once, even across multiple months, products or refund reviews. Use the China calendar day for gross payments and count distinct customers with current coverage. Keep gross, refunds, wallet movements and bank settlement separate. Search by exact order or Credits customer number in a same-origin request body. Return only receipt fields and the calculation category, amounts and times of refund reviews. Use the recorded result without recalculating at today’s price. Reject updates to the old recurring referral rates on this host. Keep raw evidence, identity subjects, provider references and payment credentials private. The order view cannot change service, counters, refunds or payments. Report missing schema separately from an empty ledger. On older staff grants check table visibility before reading the migration marker. Without visible membership tables and the funding marker keep publication closed and pricing drafts readable. A failed publication read must never look like an unpublished offer.
+
 ### One restricted membership order
 
 Qualify the private membership payment boundary in a disposable sandbox only. Bind one approved company subject, published revision, terms, confirmation proof, merchant and first full-price ¥20 month. Reserve the sole slot durably before signing. A retry must reuse the same order. A new approval, restart, withdrawal or refund must never reopen it. Closing admission prevents new cashier URLs while allowing verification of funds already sent.

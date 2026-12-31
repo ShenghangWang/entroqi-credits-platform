@@ -51,7 +51,7 @@ function staffLoginIp(request: FastifyRequest) {
     ? forwarded : request.ip;
 }
 
-export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp, staffRewardsEnabled = true, registrations?: RegistrationReader, membershipPublication = false) {
+export async function registerBackOfficeRoutes(app: FastifyInstance, db: Database, source: OperatorSource, totp?: StaffTotp, staffRewardsEnabled = true, registrations?: RegistrationReader, catalog: {publication: boolean; historyOnly: boolean} = {publication:false, historyOnly:false}) {
   const data = new BackOfficeData(db);
   const verified = new WeakMap<FastifyRequest, PlatformOperator>();
   const sessionFactors = new WeakMap<FastifyRequest, string>();
@@ -219,15 +219,26 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
     app.post('/api/v1/platform/customers', { preHandler: guard, bodyLimit: 1024 }, async (request, reply) => {
       if (!sameOrigin(request)) return reply.code(403).send({ message: '请从积分后台查看客户。' });
       const operator = caller(request)!;
-      const filter = registrationFilter(operator, request.body);
+      const { countOnly = false, ...filterBody } = (request.body ?? {}) as Record<string,unknown>;
+      const filter = typeof countOnly === 'boolean' && request.body !== null && typeof request.body === 'object' && !Array.isArray(request.body)
+        ? registrationFilter(operator, filterBody) : null;
       if (!filter) return reply.code(400).send({ message: '请检查应用、搜索条件与页码。' });
-      try { return wrap(await data.customerPage(operator, registrations, filter)); }
+      try {
+        if (countOnly) return wrap({total:(await registrations(filter)).total});
+        return wrap(await data.customerPage(operator, registrations, filter));
+      }
       catch { return reply.code(503).send({ code: 'CUSTOMERS_UNAVAILABLE', message: '客户表暂不可用，请刷新重试。' }); }
     });
   }
   app.get('/api/v1/credits/admin/overview', { preHandler: guard }, (request, reply) => execute(() => data.overview(caller(request)!), reply));
   app.get('/api/v1/platform/dashboard', { preHandler: guard }, (request, reply) => execute(() => data.dashboard(caller(request)!), reply));
-  app.get('/api/v1/platform/admin-policy-overrides', { preHandler: guard }, request => wrap({ items: scopedStaff(request).filter(item => item.role === 'admin').map(item => ({ ...operatorUser(item), userId: item.id, developerAllowsCreateUsers: false, effectiveCanCreateUsers: false })) }));
+  app.get('/api/v1/platform/admin-policy-overrides', { preHandler: guard }, (request,reply) => {
+    if (roleOf(caller(request)!) !== 'developer') return reply.code(403).send({message:'仅限公司所有者。'});
+    return wrap({ items: scopedStaff(request).filter(item => item.role === 'admin').map(item => ({
+      ...operatorUser(item), userId: item.id, applications:item.applications, reviewer:!!item.readOnlyReviewer,
+      developerAllowsCreateUsers: false, effectiveCanCreateUsers: false,
+    })) });
+  });
   app.get('/api/v1/platform/developer-accounts', { preHandler: guard }, request => wrap({ items: roleOf(caller(request)!) === 'developer' ? scopedStaff(request).filter(item => roleOf(item) === 'developer').map(item => ({ ...operatorUser(item), username: item.id, userId: item.id, status: item.ownerLogin && 'invitationHash' in item.ownerLogin ? 'pending':'active' })) : [] }));
   app.get('/api/v1/platform/subscription-plans', { preHandler: guard }, () => wrap({ items: [] }));
   app.get<{ Querystring: { page?: string; pageSize?: string; applicationCode?: string } }>('/api/v1/platform/transactions', { preHandler: guard }, (request, reply) => {
@@ -259,7 +270,7 @@ export async function registerBackOfficeRoutes(app: FastifyInstance, db: Databas
       return handleBenefits(()=>benefits.change(caller(req)!,scopedStaff(req),req.body),reply);
     });
   }
-  registerBackOfficePricing(app,db,{guard,caller,sameOrigin,headers:common},staffRewardsEnabled, membershipPublication && !!totp);
+  registerBackOfficePricing(app,db,{guard,caller,sameOrigin,headers:common},staffRewardsEnabled, catalog.publication && !!totp, catalog.historyOnly);
   app.post<{Body:Record<string,unknown>}>('/api/v1/platform/users',{preHandler:guard,bodyLimit:4096},(request,reply)=>{
     if(!sameOrigin(request))return reply.code(403).send({message:'来源校验失败。'});
     if(request.body?.targetRole==='user' && ['applicationCode','planCode','initialPoints'].some(k=>k in request.body))return reply.code(400).send({message:'公司账号创建不绑定应用、套餐或初始积分；付费权益须独立处理。'});
