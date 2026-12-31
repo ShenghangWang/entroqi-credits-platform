@@ -16,6 +16,8 @@ type OwnerDraft = { review: ReturnType<typeof previewMembership> };
 type Version = { id: string; payload: OwnerDraft | string };
 export type ReviewChoice = {action: "review"; months: Duration; locale: "zh" | "en"};
 export type Consent = {action: "confirm"; id: string; digest: string; agreed: true};
+export const refundReasons = ["change", "service", "billing", "other"] as const;
+export type RefundRequest = {action:"request_refund"; id:string; reason:typeof refundReasons[number]; confirmed:true};
 export type Decision = { window: RewardWindow | null; heldMinor: number; earliestReview: number; clearance: string | null };
 type Stored = { subject: string; snapshot: Offer | string; digest: string; accepted_ms: number | null;
   receipt_hash: string | null; payment_ref: string | null; paid_ms: number | null; cancelled_ms: number | null };
@@ -151,6 +153,54 @@ export async function membershipBenefits(db: Database, subject: string, now: num
 
 export class PrepaidReviews {
   constructor(private db: Database, private now = Date.now, private published=false) {}
+
+  // This read stays available after withdrawal. Never provision a customer or
+  // infer payment from a consent record.
+  orders(who: CommercialPrincipal, page: number) {
+    if (!Number.isSafeInteger(page) || page<1 || page>1000000) throw new BadRequestError("Invalid page");
+    return this.db.withTransaction(async c=>{
+      await active(c,who);
+      const {rows}=await c.query<{id:string; months:string; amountMinor:string; starts:number; ends:number;
+        paidAt:number; requestedAt:number|null; stoppedAt:number|null}>(`select r.id,
+        json_unquote(json_extract(r.snapshot,'$.term.months')) months,
+        json_unquote(json_extract(r.snapshot,'$.term.totalMinor')) amountMinor,
+        r.starts_ms starts,r.ends_ms ends,r.paid_ms paidAt,r.cancelled_ms stoppedAt,q.requested_ms requestedAt
+        from membership_reviews r join membership_funding f on f.review_id=r.id
+        left join membership_refund_requests q on q.review_id=r.id
+        where r.subject=$1 and r.paid_ms is not null and r.receipt_hash is not null and r.payment_ref is not null
+        order by r.paid_ms desc,r.id limit 11 offset ${(page-1)*10}`,[who.subject]);
+      return {page,more:rows.length>10,orders:rows.slice(0,10).map(row=>({
+        id:row.id,months:Number(row.months),amountMinor:Number(row.amountMinor),
+        starts:Number(row.starts),ends:Number(row.ends),paidAt:Number(row.paidAt),
+        requestedAt:row.requestedAt===null?null:Number(row.requestedAt),
+        stoppedAt:row.stoppedAt===null?null:Number(row.stoppedAt),
+      }))};
+    });
+  }
+
+  requestRefund(who: CommercialPrincipal, request: RefundRequest) {
+    if (request.confirmed!==true || !refundReasons.includes(request.reason))
+      throw new BadRequestError("Confirm the request");
+    return this.db.withTransaction(async c=>{
+      await active(c,who);
+      const {id,reason}=request;
+      const {row,proof}=await lockedReview(c,who,id);
+      if (!proof || !row.payment_ref || row.paid_ms===null ||
+        !(await c.query("select review_id from membership_funding where review_id=$1 for share",[id])).rows.length)
+        throw stale();
+      const prior=(await c.query<{requested_ms:number;reason:string}>(
+        "select requested_ms,reason from membership_refund_requests where review_id=$1 for update",[id])).rows[0];
+      if (prior) {
+        if (prior.reason!==reason) throw new ConflictError("Request already received");
+        return {id,requestedAt:Number(prior.requested_ms)};
+      }
+      const requestedAt=this.now();
+      if (row.cancelled_ms!==null || requestedAt<Number(row.paid_ms)) throw stale();
+      await c.query("insert into membership_refund_requests(review_id,requested_ms,reason) values($1,$2,$3)",
+        [id,requestedAt,reason]);
+      return {id,requestedAt};
+    });
+  }
 
   // A refreshed browser may recover its last acknowledgment without accepting
   // another offer, even after the pricing evidence or the previous quote expired.

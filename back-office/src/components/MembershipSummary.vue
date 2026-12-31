@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { request } from '@/api/http'
 defineEmits<{ orders:[] }>()
 type Summary = {available:false} | {
-  available:true; activeCustomers:number; todayOrders:number; grossMinor:string; reviewedOrders:number; asOf:number
+  available:true; activeCustomers:number; todayOrders:number; grossMinor:string; pendingRequests:number; asOf:number
 }
 const data=ref<Summary>(), error=ref(false)
 const controller = new AbortController()
@@ -29,7 +29,7 @@ onBeforeUnmount(()=>controller.abort())
         <div><dt>有效付费会员</dt><dd>{{data.activeCustomers}}</dd></div>
         <div><dt>今日付款笔数</dt><dd>{{data.todayOrders}}</dd></div>
         <div><dt>今日实付总额</dt><dd>{{money(data.grossMinor)}}</dd></div>
-        <div><dt>累计有退款复核的订单</dt><dd>{{data.reviewedOrders}}</dd></div>
+        <div><dt>待复核退款申请</dt><dd>{{data.pendingRequests}}</dd></div>
       </dl>
       <p>截至北京时间 {{new Date(data.asOf).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}}。每笔订单只计一次，实付总额未扣退款及手续费。</p>
     </template>

@@ -28,7 +28,7 @@ afterAll(async()=>{
   vi.unstubAllEnvs();
   await db.query("delete from benefit_usage where subject=$1",[subject]);
   await db.query("delete from benefit_terms where subject=$1",[subject]);
-  for (const table of ["membership_refund_reviews","membership_rewards","membership_funding"])
+  for (const table of ["membership_refund_requests","membership_refund_reviews","membership_rewards","membership_funding"])
     await db.query("delete from "+table+" where review_id in (select id from membership_reviews where subject=$1)",[subject]);
   await db.query("delete from membership_reviews where subject=$1",[subject]);
   await db.query("delete from staff_audit_events where actor_id=$1",[owner]);
@@ -121,6 +121,9 @@ it("only quotes a reviewed catalog, protects customer confirmations and logs a s
     const event={id:quote.id,paidAt:Date.now(),reference:randomUUID(),currency:"CNY" as const,
       amountMinor:20400,conflictReview:"excluded" as const};
     expect(await pub.receipts(1)).toMatchObject({available:true,total:0});
+    const request={action:"request_refund",id:event.id,confirmed:true,reason:"service"};
+    expect((await post(request)).statusCode).toBe(409);
+    expect((await post({action:"orders",page:1})).json()).toMatchObject({orders:[],more:false});
     const hold={action:"reserve" as const,id:randomUUID(),resource:"ai" as const,units:1};
     await expect(meter(db,buyer,hold)).rejects.toThrow("No funded access");
     const attempts=await Promise.all([ledger.record(buyer,event),ledger.record(buyer,event)]);
@@ -156,8 +159,30 @@ it("only quotes a reviewed catalog, protects customer confirmations and logs a s
     expect(await meter(db,buyer,hold)).toMatchObject({state:"reserved"});
     expect(await meter(db,buyer,hold)).toMatchObject({state:"replay"});
     await expect(meter(db,buyer,{...hold,id:randomUUID(),units:28})).rejects.toThrow();
-    const now=Date.now();
+    const other=randomUUID();
+    expect((await post({subject:other,action:"provision"},"/v1/customer")).statusCode).toBe(200);
+    expect((await post({...request,subject:other})).statusCode).toBe(409);
+    expect((await post({action:"orders",page:1,subject:other})).json()).toMatchObject({orders:[]});
+    for (const extra of [{confirmed:false},{reason:"unlisted"},{requestedAt:event.paidAt},{amountMinor:10},{cause:"full"}])
+      expect((await post({...request,...extra})).statusCode).toBe(400);
+    const submissions=await Promise.all([post(request),post(request)]);
+    expect(submissions.map(s=>s.statusCode)).toEqual([200,200]);
+    expect(submissions[0].json()).toEqual(submissions[1].json());
+    const now=submissions[0].json<{requestedAt:number}>().requestedAt;
+    expect(now).toBeGreaterThanOrEqual(event.paidAt);
+    expect((await post({...request,reason:"billing"})).statusCode).toBe(409);
+    const history=(await post({action:"orders",page:1})).json<unknown>();
+    expect(history).toMatchObject({orders:[{id:event.id,requestedAt:now,stoppedAt:null,months:12,amountMinor:20400}]});
+    expect(JSON.stringify(history)).not.toContain(event.reference);
+    expect((await post({action:"orders",page:2})).json()).toMatchObject({orders:[],more:false});
+    expect(await pub.summary()).toMatchObject({pendingRequests:1,activeCustomers:1});
+    expect(await pub.receipts(1,{state:"pending"})).toMatchObject({total:1,rows:[{requestedAt:now,requestReason:"service"}]});
+    await expect(new PrepaidLedger(db,()=>now+10).cancellation(buyer,event.id,randomUUID(),
+      {requestedAt:now+1,terminatedAt:now+1,cause:"customer",returnedMinor:0})).rejects.toThrow(/earlier request/);
     await ledger.cancellation(buyer,event.id,randomUUID(),{requestedAt:now,terminatedAt:now,cause:"customer",returnedMinor:0});
+    expect((await post(request)).json()).toEqual(submissions[0].json());
+    expect(await pub.receipts(1,{state:"pending"})).toMatchObject({total:0});
+    expect(await pub.summary()).toMatchObject({pendingRequests:0});
     await expect(meter(db,buyer,{...hold,id:randomUUID()})).rejects.toThrow();
     await ledger.record(buyer,event);
     for (const app of apps) expect((await balance(db,subject,app,now)).active).toBe(false);

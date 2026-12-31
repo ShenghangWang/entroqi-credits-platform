@@ -4,11 +4,12 @@ import { COMPANY_ISSUER } from "../company/registry.js";
 import type { Database } from "../db/pool.js";
 import { DomainError } from "../domain/errors.js";
 import type { ServiceCredential } from "../private-api.js";
-import { PrepaidReviews, type Consent, type ReviewChoice } from "./prepaid-reviews.js";
+import { PrepaidReviews, refundReasons, type Consent, type ReviewChoice, type RefundRequest } from "./prepaid-reviews.js";
 
 export function registerPrepaidReview(app: FastifyInstance, db: Database, clients: (ServiceCredential & {hash:Buffer})[], published=false) {
   const service = new PrepaidReviews(db,Date.now,published);
-  app.post<{Body: (ReviewChoice | Consent | {action:"last_confirmation"}) & {subject:string}}>("/v1/membership-review", async (request, reply) => {
+  type Action = ReviewChoice | Consent | {action:"last_confirmation"} | {action:"orders";page:number} | RefundRequest;
+  app.post<{Body: Action & {subject:string}}>("/v1/membership-review", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const auth = request.headers.authorization;
     if (!auth || !/^Bearer [A-Za-z0-9_-]{43,128}$/.test(auth)) return reply.code(401).send({error:"unauthorized"});
@@ -22,6 +23,10 @@ export function registerPrepaidReview(app: FastifyInstance, db: Database, client
     const keys = body && Object.keys(body).sort().join(",");
     if (!body || typeof body.subject !== "string" || !/^[A-Za-z0-9_-]{1,191}$/.test(body.subject) ||
         !(body.action === "last_confirmation" && keys === "action,subject" ||
+          body.action === "orders" && keys === "action,page,subject" && Number.isSafeInteger(body.page) ||
+          body.action === "request_refund" && keys === "action,confirmed,id,reason,subject" &&
+          body.confirmed===true && refundReasons.includes(body.reason) && typeof body.id==="string" &&
+          /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(body.id) ||
           body.action === "review" && keys === "action,locale,months,subject" ||
           body.action === "confirm" && keys === "action,agreed,digest,id,subject" &&
           typeof body.id === "string" && /^[a-f0-9-]{36}$/.test(body.id) &&
@@ -29,6 +34,8 @@ export function registerPrepaidReview(app: FastifyInstance, db: Database, client
       return reply.code(400).send({error:"invalid_review"});
     try {
       const who = {issuer: caller.issuer, application: caller.application, subject: body.subject};
+      if (body.action === "orders") return {subject:body.subject,...await service.orders(who,body.page)};
+      if (body.action === "request_refund") return {subject:body.subject,...await service.requestRefund(who,body)};
       if (body.action === "last_confirmation")
         return {subject:body.subject, confirmation:await service.lastConfirmation(who)};
       const result = await service.run(who, body);

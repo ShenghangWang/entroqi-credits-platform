@@ -195,8 +195,13 @@ async function checkCompanyOwners(){
  await orders.locator('summary').filter({hasText:/12 个月 · ¥204.00 · 有效/}).click();
  await orders.getByText(quote.id,{exact:false}).waitFor();
  assert.match(await orders.getByLabel('订单号或客户编号').inputValue(),/^[1-9][0-9]*$/);
- const now=Date.now();
- await ledger.cancellation(buyer,quote.id,randomUUID(),{requestedAt:now,terminatedAt:now,cause:'customer',returnedMinor:750});
+ const {requestedAt}=await reviews.requestRefund(buyer,{action:'request_refund',id:quote.id,reason:'service',confirmed:true});
+ await orders.getByLabel('筛选订单').selectOption('pending');
+ await orders.locator('summary').filter({hasText:'待复核'}).click();
+ await orders.getByText(/收到退款申请 .*服务问题/).waitFor();
+ await ledger.cancellation(buyer,quote.id,randomUUID(),{requestedAt,terminatedAt:Date.now(),cause:'customer',returnedMinor:750});
+ await click('查询订单');
+ await orders.getByText(/共 0 笔/).waitFor();
  await orders.getByLabel('筛选订单').selectOption('reviewed');
  await orders.locator('summary').filter({hasText:'已停服'}).click();
  await orders.getByText(/复核 · 全额退款/).waitFor();

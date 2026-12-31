@@ -72,6 +72,7 @@ export async function publishedMembership(c:DatabaseClient, now:number) {
 
 const funded = `from membership_reviews r join membership_funding f on r.id=f.review_id
   join customer_external_identities e on e.issuer=$1 and e.subject=r.subject
+  left join membership_refund_requests q on q.review_id=r.id
   where r.paid_ms is not null and r.payment_ref is not null and r.receipt_hash is not null`;
 const hasReview = "exists(select 1 from membership_refund_reviews h where h.review_id=r.id)";
 const active = "r.cancelled_ms is null and r.starts_ms <= $2 and r.ends_ms > $2";
@@ -81,9 +82,10 @@ const active = "r.cancelled_ms is null and r.starts_ms <= $2 and r.ends_ms > $2"
 async function available(c:DatabaseClient) {
   const visible = await c.query(`select table_name from information_schema.tables
     where table_schema=database() and table_name in
-    ('schema_migrations','membership_funding','membership_reviews','membership_refund_reviews')`);
-  if (visible.rows.length !== 4) return false;
-  return (await c.query("select name from schema_migrations where name='000023_membership_funding'")).rows.length > 0;
+    ('schema_migrations','membership_funding','membership_reviews','membership_refund_reviews','membership_refund_requests')`);
+  if (visible.rows.length !== 5) return false;
+  return (await c.query(`select name from schema_migrations
+    where name in ('000023_membership_funding','000024_membership_refund_requests')`)).rows.length === 2;
 }
 const states = {
   all: "1=1",
@@ -92,6 +94,7 @@ const states = {
   expired: "r.cancelled_ms is null and r.ends_ms <= $2",
   stopped: "r.cancelled_ms is not null",
   reviewed: hasReview,
+  pending: "q.review_id is not null and not " + hasReview,
 };
 export type ReceiptFilter = { search?: string; state?: keyof typeof states };
 
@@ -109,7 +112,8 @@ export class MembershipPublication {
         count(case when r.paid_ms >= $3 and r.paid_ms <= $2 then 1 end) todayOrders,
         cast(coalesce(sum(case when r.paid_ms >= $3 and r.paid_ms <= $2 then
           cast(json_unquote(json_extract(r.snapshot,'$.term.totalMinor')) as decimal(38,0)) end),0) as char) grossMinor,
-        count(case when ${hasReview} then 1 end) reviewedOrders
+        count(case when ${hasReview} then 1 end) reviewedOrders,
+        count(case when ${states.pending} then 1 end) pendingRequests
         ${funded}`, [COMPANY_ISSUER, asOf, midnight])).rows;
       return {available:true, asOf, ...row};
     });
@@ -128,13 +132,14 @@ export class MembershipPublication {
       // Compare exact decimal identifiers as strings. Never coerce large IDs to doubles.
       const match = !search ? "" : byId ? " and r.id=$3" : " and cast(e.user_id as char)=$3";
       const from = funded + " and " + states[state] + match;
+      const sort = state==="pending" ? "q.requested_ms,r.id" : "r.paid_ms desc,r.id";
       const rows = await c.query<{id:string; refundReview:number}>(`select r.id,cast(e.user_id as char) customerId,
         r.starts_ms starts,r.ends_ms ends,r.paid_ms paidAt,r.cancelled_ms cancelledAt,
         json_unquote(json_extract(r.snapshot,'$.term.months')) months,
         json_unquote(json_extract(r.snapshot,'$.term.totalMinor')) amountMinor,
         json_unquote(json_extract(r.snapshot,'$.termsVersion')) termsVersion,
-        ${hasReview} as refundReview
-        ${from} order by r.paid_ms desc,r.id limit 20 offset ${(page-1)*20}`,values);
+        ${hasReview} as refundReview,q.requested_ms requestedAt,q.reason requestReason
+        ${from} order by ${sort} limit 20 offset ${(page-1)*20}`,values);
       const total=await c.query<{n:number}>("select count(*) n "+from,values);
       // Keep each decision separate. Never sum repeated reviews or return raw evidence.
       const ids = rows.rows.filter(r => r.refundReview).map(r => r.id);

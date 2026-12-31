@@ -3,8 +3,10 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { request } from '@/api/http'
 
 type Refund = { recordedAt:number; requestedAt:string; terminatedAt:string; basis:string; targetMinor:string; returnedMinor:string; dueMinor:string }
+const reasons = {change:'不再需要',service:'服务问题',billing:'付款问题',other:'其他'}
 type Receipt = {
   id:string; customerId:string; termsVersion:string; amountMinor:string; months:string
+  requestedAt:number|null; requestReason:keyof typeof reasons|null
   starts:number; ends:number; paidAt:number; cancelledAt:number|null; reviews:Refund[]
 }
 type Report = {available:false} | {available:true; page:number; total:number; asOf:number; rows:Receipt[]}
@@ -63,6 +65,7 @@ onBeforeUnmount(clear)
           <option value="all">全部已付款</option>
           <option value="active">有效</option><option value="scheduled">待生效</option>
           <option value="expired">已到期</option><option value="stopped">已停服</option>
+          <option value="pending">待复核退款申请</option>
           <option value="reviewed">有退款复核记录</option>
         </select></label>
         <button class="primary" :disabled="loading" type="submit">查询订单</button>
@@ -73,12 +76,15 @@ onBeforeUnmount(clear)
       <p v-else-if="report && !report.available" role="status">会员账务表尚未就绪，暂时无法查看订单。</p>
       <template v-else-if="report?.available">
         <p role="status">共 {{report.total}} 笔 · 截至 {{time(report.asOf)}}</p>
+        <p v-if="state==='pending'">按申请时间从早到晚排列。请核对原订单、服务记录和适用条款，保留最早申请时间。</p>
         <details v-for="r in report.rows" :key="r.id">
           <summary>客户 #{{r.customerId}} · {{r.months}} 个月 · {{amount(r.amountMinor)}} · {{status(r,report.asOf)}}
             <span v-if="r.reviews.length"> · 有退款复核记录</span>
+            <span v-else-if="r.requestedAt"> · 待复核</span>
           </summary>
           <p>订单 {{r.id}} · 条款 {{r.termsVersion}}</p>
           <p>付款 {{time(r.paidAt)}} · 服务期 {{time(r.starts)}} 至 {{time(r.ends)}}</p>
+          <p v-if="r.requestedAt && r.requestReason" class="review">收到退款申请 {{time(r.requestedAt)}} · {{reasons[r.requestReason]}}</p>
           <p v-if="r.cancelledAt">停服 {{time(r.cancelledAt)}}</p>
           <p v-for="(review,index) in r.reviews" :key="index" class="review">
             {{time(review.recordedAt)}} 复核 · {{basis(review.basis)}}<br/>

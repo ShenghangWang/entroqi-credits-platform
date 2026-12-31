@@ -16,6 +16,8 @@ Current contract: 25 October 2026. This replaces the old car-sales route walkthr
 
 ## Single approved website purchase
 
+**Historical single-product route.** Keep this path disabled for the all-app membership. The [one restricted membership order](#one-restricted-membership-order) supersedes the following setup for company qualification.
+
 A restricted production checkout accepts one named company subject, one preassigned quote UUID, one reviewed price revision and one terms revision for a first Simulation subscription. The total is exactly 4,900 CNY fen for one calendar month with manual renewal and no trial. A private operator supplies those identifiers before the buyer accepts the offer. No browser field selects the reserved quote. The original quote action and order retry keys remain authoritative.
 
 Lock a single reservation in the dedicated database in the same transaction as quote creation. Bind it to merchant, buyer, offer, terms and original request. Reject another acceptance, renewal, other product, bundle, expired quote or changed configuration, including after restarts or a refund. Recheck the accepted snapshot before signing the one durable order. Closing admission stops quote and cashier requests while retaining signed notification, query, inspection and authorized refund handling. Sandbox quotes and read-only entitlement checks keep their existing behavior. [Operator procedure](first-web-release-readiness.md#restricted-website-payment)
@@ -55,6 +57,8 @@ Before a paid API is introduced, derive app/payer from the authenticated scope; 
 Delivery remains the [B01–B07 commercial queue](https://github.com/ShenghangWang/ai-native-simulation-platform/blob/main/docs/commercial/billing-delivery.md), with the existing [B03/B05 hardening spec](tasks/B03-B05-lifecycle-financial-hardening.md). Catalog/payment/refund/entitlement/storage/worker/provider/race/restore gates are still open. Free local Simulation work must remain available through billing outages.
 
 ## Company owner identity
+
+The dedicated staff installation uses independent staff credentials and an authenticator. The company password verifier described below is an optional integration for installations that explicitly enable it.
 
 Check staff origin and consume the shared client attempt limit before parsing credentials on every staff authentication route, including invitation and enrollment. Use the identity verifier for a password. Compare the high-entropy standalone operator secret independently. Keep the existing per-factor limit and one-time code checks.
 
@@ -119,6 +123,12 @@ On the dedicated company staff host keep previous per-app offers, bundles, grant
 Use the existing customer directory for registration counts within the same application filter and staff scope as the customer table. Never infer registered people from the number of wallets, or create a wallet on read. If the directory cannot answer, report that the count is unavailable.
 
 Only an owner with pricing read and write access to every application can read membership figures and orders. Count each funded receipt once, even across multiple months, products or refund reviews. Use the China calendar day for gross payments and count distinct customers with current coverage. Keep gross, refunds, wallet movements and bank settlement separate. Search by exact order or Credits customer number in a same-origin request body. Return only receipt fields and the calculation category, amounts and times of refund reviews. Use the recorded result without recalculating at today’s price. Reject updates to the old recurring referral rates on this host. Keep raw evidence, identity subjects, provider references and payment credentials private. The order view cannot change service, counters, refunds or payments. Report missing schema separately from an empty ledger. On older staff grants check table visibility before reading the migration marker. Without visible membership tables and the funding marker keep publication closed and pricing drafts readable. A failed publication read must never look like an unpublished offer.
+
+### Customer refund requests
+
+Use the verified membership review service for paginated purchase history and requests. Derive the customer from the active company session. Return only that customer's funded orders, service dates, paid totals and request status. Do not require a current offer to review a previous purchase. An unpaid confirmation has no refund action.
+
+For a confirmed request, lock the exact receipt and verify the subject, accepted terms, payment and funding. Store one immutable server time and a reason category per order. An identical retry returns the same acknowledgment. A different reason requires support. The customer cannot supply a timestamp, amount, legal classification or staff decision. A subsequent review must preserve the earliest applicable request. Count pending requests once and let authorized owners find them in order history, oldest first. Keep application, review, termination and confirmed provider return distinct. The request itself changes no entitlement, reward or money. Preserve independent support for disputed, closed-account and inaccessible orders.
 
 ### One restricted membership order
 

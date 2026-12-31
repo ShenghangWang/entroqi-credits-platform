@@ -793,6 +793,17 @@ MIGRATIONS.push({name:'000023_membership_funding',statements:[
 ]});
 DOWN_TABLES.unshift('membership_funding');
 
+MIGRATIONS.push({name:'000024_membership_refund_requests',statements:[
+ `CREATE TABLE IF NOT EXISTS membership_refund_requests (
+  review_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+  requested_ms BIGINT UNSIGNED NOT NULL,
+  reason ENUM('change','service','billing','other') NOT NULL,
+  INDEX membership_request_time(requested_ms,review_id),
+  FOREIGN KEY(review_id) REFERENCES membership_funding(review_id)
+ ) ENGINE=InnoDB`
+]});
+DOWN_TABLES.unshift('membership_refund_requests');
+
 function mysqlConfig() {
   return {
     ...require("../src/config/mysql-trust.cjs")(),

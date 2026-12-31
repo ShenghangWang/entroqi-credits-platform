@@ -113,7 +113,7 @@ export function registerBackOfficePricing(app:FastifyInstance,db:Database,access
   app.post<{Body:ReceiptFilter & {page:number}}>(base+'/membership/receipts/search', {
     preHandler:membershipOwner, bodyLimit:512, schema:{body:{type:"object",additionalProperties:false,
       required:["page"],properties:{page:{type:"integer",minimum:1,maximum:1000000},
-        state:{enum:["all","active","scheduled","expired","stopped","reviewed"]},
+        state:{enum:["all","active","scheduled","expired","stopped","pending","reviewed"]},
         search:{type:"string",maxLength:36}}}}
   },(request,reply)=>execute(()=>publication.receipts(request.body.page,request.body),reply));
   const mayPublish = (req:FastifyRequest) => publicationEnabled &&

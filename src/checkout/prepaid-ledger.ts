@@ -131,6 +131,10 @@ export class PrepaidLedger {
         if (requestHash(evidence) !== requestHash(json(prior.evidence))) throw new ConflictError("Review already recorded");
         return result;
       }
+      const request = (await c.query<{requested_ms:number}>(
+        "select requested_ms from membership_refund_requests where review_id=$1 for share",[id])).rows[0];
+      if (request && input.requestedAt > Number(request.requested_ms))
+        throw new ConflictError("Preserve the customer's earlier request");
       // The receipt is already locked. Reprocess only against the complete
       // history, including confirmed partial returns from earlier reviews.
       const history = await c.query<{evidence:typeof evidence|string}>(`select evidence
