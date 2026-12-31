@@ -2,6 +2,7 @@
 import {ref,computed,onMounted,watch} from 'vue'
 import ReferralControls from './ReferralControls.vue'
 import {request} from '@/api/http'
+defineProps<{company?:boolean}>()
 type Limits={monthly:number;shareBps:number;demo:number;storageMiB:number;storageRate:number}
 type Admin={id:string;label:string;enabled:boolean;revision:number}
 type Product={application:string;admins:Admin[];history:{id:string;actor:string;code:string;starts:number;ends:number;months:number;reason:string;credits:number}[]
@@ -50,7 +51,7 @@ async function confirm(){
 onMounted(reload)
 </script>
 <template>
-<ReferralControls v-if="data?.manageCodes&&!data.owner" :owner="false"/>
+<ReferralControls v-if="!company&&data?.manageCodes&&!data.owner" :owner="false"/>
 <p v-if="!selected&&!error" role="status">{{busy?'正在读取赠送权限…':'当前账号没有获授权的赠送产品。'}}</p>
 <details v-if="selected||error" open class="benefits">
   <summary>赠送订阅与用量管理</summary>

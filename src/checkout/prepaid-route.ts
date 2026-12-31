@@ -27,7 +27,7 @@ export function registerPrepaidReview(app: FastifyInstance, db: Database, client
           body.action === "request_refund" && keys === "action,confirmed,id,reason,subject" &&
           body.confirmed===true && refundReasons.includes(body.reason) && typeof body.id==="string" &&
           /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(body.id) ||
-          body.action === "review" && keys === "action,locale,months,subject" ||
+          body.action === "review" && (keys === "action,locale,months,subject" || keys==="action,locale,months,subject,useCommission" && body.useCommission===true) ||
           body.action === "confirm" && keys === "action,agreed,digest,id,subject" &&
           typeof body.id === "string" && /^[a-f0-9-]{36}$/.test(body.id) &&
           typeof body.digest === "string" && /^[a-f0-9]{64}$/.test(body.digest)))

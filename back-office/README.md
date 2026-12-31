@@ -18,7 +18,7 @@ npm run build
 
 For frontend-only iteration, run `npm run build:console` at the root or `npm run build` in this directory. Configure local `CREDITS_CONSOLE_DIRECTORY` to the absolute `back-office/dist` directory, then open `/back-office`. The container sets this path to its included build. The service owns staff HttpOnly sessions and bounded immutable static delivery. Never put credentials in source or browser storage.
 
-The [daily operations guide](../docs/company-console.md#daily-operations) covers the shared navigation, compact phone menu, dashboard and payment history. **定价与收费方案** opens the four prepaid terms of one membership for authorized owners. On the dedicated staff server **历史方案** is read-only. The reusable standalone server preserves the separate product editor. Keep utility pages and permission checks in this same layout.
+The [daily operations guide](../docs/company-console.md#daily-operations) covers the shared navigation, compact phone menu, dashboard and payment history. **定价与收费方案** opens the monthly and annual prepaid terms of one membership for authorized owners. On the dedicated staff server **历史方案** is read-only. The reusable standalone server preserves the separate product editor. Keep utility pages and permission checks in this same layout.
 
 ## Preserved policies and actual capabilities
 

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import {computed, onMounted, ref, watch} from 'vue'
+import WithdrawalRules from './WithdrawalRules.vue'
 import ReferralControls from './ReferralControls.vue'
 import {request} from '@/api/http'
 
 defineProps<{company?:boolean}>()
 type Rate={bps:number;revision:number}
-type Payout={id:string;payeeId:string;amountMinor:string;state:string;requestedAt:number;actor?:string;reference?:string}
+type Payout={canSettle:boolean;id:string;payeeId:string;amountMinor:string;state:string;requestedAt:number;actor?:string;reference?:string}
 type Settings={
   safety:{revision:number;days:number}
   requests:Payout[]
@@ -90,14 +91,23 @@ async function clear(r:Payout){
   }catch{error.value='请刷新核对退款、申请金额和外部凭证。请勿重复转账。'}
   finally{busy.value=false}
 }
+async function cancelRequest(r:Payout){
+  if(busy.value||!window.confirm('请确认未转账且没有在途款项。取消后恢复可用余额。'))return
+  busy.value=true;error.value=''
+  try{
+    await request.post(path+'/withdrawals/cancel',{id:r.id,reason:'人工确认未转账，撤销申请',confirmed:true})
+    await refresh()
+  }catch{error.value='请核对申请状态。'}finally{busy.value=false}
+}
 onMounted(reload)
 </script>
 <template>
 <section class="referrals" aria-labelledby="ref-title">
   <header><h3 id="ref-title">推荐奖励与直接推荐佣金</h3><button type="button" :disabled="busy" @click="reload">刷新规则</button></header>
-  <p v-if="company">全站会员仅限直接邀请的首次付款。优惠月和首月佣金比例由「定价与收费方案」管理，个人资格与实际发放分别审核。历史结算不改变会员报价。</p>
+  <p v-if="company">全站会员仅限直接邀请。受邀人首购首月优惠与邀请人逐月奖励由「定价与收费方案」管理。不得利用师生关系或采购职权获利。</p>
   <p v-else>用户可以在注册时填写邀请码，也可以在个人中心补填一次。保存后不能更换。每人首次接受邀请时，若减免比例大于 0，邀请人可获得一个优惠月。每个服务月最多使用一份，季付和年付按月分摊，组合订阅先计算组合优惠。已确认的订单价格不变。</p>
-  <ReferralControls :owner="true" @personal="reload"/>
+  <WithdrawalRules v-if="company" @refresh="reload"/>
+  <ReferralControls :company="company" :owner="true" @personal="reload"/>
   <details v-if="data"><summary>佣金安全期 · 当前 {{data.safety.days}} 天</summary>
     <p>从付款次日零时按北京时间计算。安全期结束后仍须核实交易不可退款、无争议。变更只影响新报价。</p>
     <form @submit.prevent="saveSafety"><fieldset :disabled="busy">
@@ -132,15 +142,17 @@ onMounted(reload)
     <p>仅结算安全期已满、退款和争议均已核实关闭的佣金。转账前刷新，核实收款人和金额。在外部完成转账后，仅在此登记凭证号。</p>
     <form v-for="r in data.requests" :key="r.id" @submit.prevent="clear(r)">
       <p>收款人 #{{r.payeeId}} · {{money(r.amountMinor)}} · {{new Date(r.requestedAt).toLocaleString()}} · {{r.id}}</p>
-      <fieldset v-if="r.state==='requested'" :disabled="busy">
+      <p v-if="r.state==='requested'&&!r.canSettle">暂停转账，请核对提现权限、可用余额与退款状态。</p>
+      <fieldset v-if="r.state==='requested' && r.canSettle" :disabled="busy">
         <label>付款凭证号<input v-model="references[r.id]" pattern="[a-zA-Z0-9_\-]{6,96}" required /></label>
         <label class="confirm"><input v-model="checked[r.id]" type="checkbox" required/>已人工转账并核对金额</label>
         <button class="primary" :disabled="!checked[r.id]">标记已结清</button>
       </fieldset>
-      <p v-else>{{r.state==='paid'?'已结清':'退款后已作废'}} {{r.actor}} {{r.reference}}</p>
+      <button v-if="company && r.state==='requested'" type="button" :disabled="busy" @click="cancelRequest(r)">未转账 · 撤销申请</button>
+      <p v-if="r.state!=='requested'">{{r.state==='paid'?'已结清':'已撤销'}} {{r.actor}} {{r.reference}}</p>
     </form>
   </div>
-  <details v-if="data"><summary>费率变更与佣金记录</summary>
+  <details v-if="data && (!company||data.entries.length)"><summary>费率变更与佣金记录</summary>
     <p v-if="!data.history.length&&!data.entries.length">暂无记录。</p>
     <p v-for="h in data.history" :key="h.scope+h.revision">{{new Date(h.changedAt).toLocaleString()}} · {{name(h.scope)}} · {{rate(h.bps)}} · {{h.actor}} · {{h.reason}}</p>
     <p v-for="r in data.entries" :key="r.quoteId+r.kind">{{new Date(r.recordedAt).toLocaleString()}} · 收款人 #{{r.payeeId}} · {{r.kind==='accrual'?'计提':'冲回'}} {{money(r.amountMinor)}} · 实付 {{money(r.paidMinor)}} × {{rate(r.bps)}} · {{r.quoteId}}</p>

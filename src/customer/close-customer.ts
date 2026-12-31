@@ -38,6 +38,11 @@ export async function closeCustomer(db: Database, issuer: string, subject: strin
     if (wallets.rows.some(w => comparePoints(w.total_balance, "0") !== 0 || comparePoints(w.locked_balance, "0") !== 0)) {
       throw new ConflictError("Resolve remaining credits and reservations before closing the account");
     }
+    if(membership&&company){
+      const balance=await import("../referrals/payouts.js").then(mod=>mod.statement(client,String(row.user_id),Date.now()));
+      if(BigInt(balance.availableMinor)!==0n || BigInt(balance.heldMinor)!==0n)
+        throw new ConflictError("Resolve commission before closure");
+    }
     // Fail closed for legacy responsibilities. Closure is not a cash refund and
     // cannot silently abandon enterprise ownership, referrals, or unpaid orders.
     const obligations = await client.query<{ count: number }>(`select (
@@ -45,8 +50,8 @@ export async function closeCustomer(db: Database, issuer: string, subject: strin
       (select count(*) from billing_tasks where user_id = $1 and status in ('estimated', 'frozen')) +
       (select count(*) from billing_locks l join billing_tasks t on t.id = l.billing_task_id where t.user_id = $1 and l.status = 'active') +
       (select count(*) from commission_requests where payee_id=$1 and state='requested') +
-      ((select coalesce(sum(amount_minor),0) from referral_commissions where payee_id=$1) <>
-       (select coalesce(sum(amount_minor),0) from commission_requests where payee_id=$1 and state='paid')) +
+      ${membership&&company ? "" : `((select coalesce(sum(amount_minor),0) from referral_commissions where payee_id=$1) <>
+       (select coalesce(sum(amount_minor),0) from commission_requests where payee_id=$1 and state='paid')) +`}
       (select count(*) from platform_admins where user_id = $1 and status = 'active') +
       (select count(*) from agent_profiles where user_id = $1 and status in ('pending', 'approved')) +
       (select count(*) from tenant_members where user_id = $1 and status <> 'disabled') +

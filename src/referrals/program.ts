@@ -12,6 +12,8 @@ import {createMappedWallet} from '../customer/create-wallet.js';
 import {policyWrite} from './policy-write.js';
 import {logBenefit} from './audit.js';
 import { statement } from './payouts.js';
+import { firstPaymentOpen } from './installments.js';
+import { withdrawalAllowed } from './withdrawals.js';
 export type Registration = {subject:string; code:string; source:string|null; joinedAt:number};
 type Setting = {scope:string; bps:number; expectedRevision:number; reason:string; reviewed:boolean; idempotencyKey:string};
 
@@ -48,8 +50,21 @@ export class ReferralProgram {
       left join referral_policies p on p.scope_key=concat('member-',m.code)
       and p.revision=(select max(revision) from referral_policies where scope_key=concat('member-',m.code))
       where m.closed=0 and if(m.personal_revision>0,m.personal_clearance,m.member_clearance) is not null order by m.code`,[memberRate.bps])).rows;
-    const requests=(await this.db.query(`select id,cast(payee_id as char) payeeId,amount_minor amountMinor,state,requested_ms requestedAt,resolved_ms resolvedAt,actor,reference_id reference
-      from commission_requests order by (state='requested') desc,requested_ms desc limit 100`)).rows;
+    const requests=await this.db.withTransaction(async c=>{
+      const rows=await c.query<{id:string;code:string|null;state:string;payeeId:string}>(`select r.id,cast(r.payee_id as char) payeeId,
+        r.amount_minor amountMinor,r.state,r.requested_ms requestedAt,r.resolved_ms resolvedAt,r.actor,r.reference_id reference,
+        m.code from commission_requests r
+        left join customer_external_identities e on e.user_id=r.payee_id and e.issuer=$1
+        left join referral_members m on m.subject=e.subject and m.closed=0
+        order by (r.state='requested') desc,r.requested_ms desc limit 100`,[COMPANY_ISSUER]);
+      const result=[];
+      for (const {code,...r} of rows.rows) {
+        const canSettle=r.state==='requested' && !!code && await withdrawalAllowed(c,code) &&
+          BigInt((await statement(c,r.payeeId,this.now())).availableMinor)>=0n;
+        result.push({...r,canSettle});
+      }
+      return result;
+    });
     return {requests,safety:await safetyPeriod(this.db),memberRate,discount:await rate(this.db,'discount'), members, history,
       entries:(await this.db.query(`select quote_id quoteId,entry_type kind,cast(payee_id as char) payeeId,paid_minor paidMinor,
         commission_bps bps,amount_minor amountMinor,recorded_ms recordedAt from referral_commissions order by recorded_ms desc limit 50`)).rows};
@@ -144,6 +159,8 @@ export class ReferralProgram {
         if (customer.source_code===code) return;
         next = inviter.source_code;
       }
+      if (this.prepaid && !await firstPaymentOpen(c,subject))
+        throw new ConflictError('Invitation unavailable after payment');
       // Capture only future benefits. A personal owner decision takes precedence.
       const at=this.now();
       const earned=await atRegistration(c,code,at);

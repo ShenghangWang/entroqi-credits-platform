@@ -9,6 +9,9 @@ import { closeCustomer } from "../src/customer/close-customer.js";
 import { ReferralProgram } from "../src/referrals/program.js";
 import { PrepaidReviews, type Offer } from "../src/checkout/prepaid-reviews.js";
 import { PrepaidLedger } from "../src/checkout/prepaid-ledger.js";
+import { InstallmentReview } from "../src/referrals/installments.js";
+import { WithdrawalRules } from "../src/referrals/withdrawals.js";
+import { Payouts } from "../src/referrals/payouts.js";
 import { scenario } from "./pricing-fixtures.js";
 
 const env = loadEnv();
@@ -20,7 +23,6 @@ const services: ServiceCredential[] = companyApplications.map(({application}) =>
   issuer:COMPANY_ISSUER,application,token:randomBytes(32).toString("base64url"),identityMode:"company",
   onboarding:"self_service",permissions:["commercial","bundles","provision"],
 }));
-const draft = new MembershipDrafts(db);
 const reviews = new PrepaidReviews(db);
 const referral = new ReferralProgram(db,Date.now,true);
 const ledger = new PrepaidLedger(db);
@@ -28,6 +30,8 @@ const subjects:string[]=[];
 afterAll(async()=>{
   vi.unstubAllEnvs();
   for(const subject of subjects) {
+    await db.query("delete from membership_commissions where review_id in (select id from membership_reviews where subject=$1)",[subject]);
+    await db.query("delete from membership_offsets where review_id in (select id from membership_reviews where subject=$1)",[subject]);
     await db.query("delete from membership_refund_reviews where review_id in (select id from membership_reviews where subject=$1)",[subject]);
     await db.query("delete from membership_rewards where buyer=$1",[subject]);
   }
@@ -35,16 +39,19 @@ afterAll(async()=>{
   await db.query("delete from pricing_actions where actor_id=$1",[owner]);
   await db.query("delete from pricing_versions where product_code=$1 and created_by=$2",[membershipDraftKey,owner]);
   await db.query("delete from pricing_products where product_code=$1 and published_price_id is null and not exists (select 1 from pricing_versions where product_code=$1)",[membershipDraftKey]);
+  await db.query("delete from benefit_controls where actor=$1",[owner]);
+  await db.query("delete from commission_requests where actor=$1",[owner]);
   await db.close();
 });
-async function save(expectedRevision:number,commissionEnabled=false) {
-  const proposal = {expectedRevision,termsVersion:"terms-v1",validUntil:Date.now()+86400000,
+async function save(expectedRevision:number,commissionEnabled=false,at=Date.now()) {
+  const draft=new MembershipDrafts(db,()=>at);
+  const proposal = {expectedRevision,termsVersion:"terms-v1",validUntil:at+86400000,
     evidenceNote:"Disposable pricing exercise",weights:companyApplications.map(({application})=>({application,weight:1})),
     scenario:scenario({retailPrice:"20.00",monthlyFixedCost:"0"}),
-    prepaid:{quarterly:"19",halfYear:"18",annual:"17",discountEnabled:true,commissionEnabled},
-    comparison:{commissionBps:2500,discountBps:2500,paidMonths:3,termDays:30,usedDays:10}};
-  const view=previewMembership(proposal,Date.now());
-  expect(view.schedule?.map(r=>r.totalMinor)).toEqual(["2000","5700","10800","20400"]);
+    prepaid:{annual:"19",discountEnabled:true,commissionEnabled},
+    comparison:{commissionBps:1500,discountBps:2000,paidMonths:3,termDays:30,usedDays:10}};
+  const view=previewMembership(proposal,at);
+  expect(view.schedule?.map(r=>r.totalMinor)).toEqual(["2000","22800"]);
   return draft.save(owner,{proposal,fingerprint:view.fingerprint,idempotencyKey:randomUUID()});
 }
 
@@ -72,6 +79,15 @@ it("requires reviewed, versioned consent and a qualifying direct first payment i
     expect((await post({...select,amountMinor:1})).statusCode).toBe(400);
     expect((await post(select)).statusCode).toBe(409);
     await save(0);
+    // Simultaneous profile and offer reads must never deadlock the account and referral locks.
+    for(let turn=0;turn<6;turn++){
+      const [profile,quote]=await Promise.all([
+        referral.profile(b.subject,true),
+        reviews.run(who(b.subject),{action:"review",locale:"en",months:1}),
+      ]);
+      expect(profile.code).toBe(b.code);
+      expect(quote.quote.term.totalMinor).toBe(1600);
+    }
     const first=await post(select);
     expect(first.statusCode,first.body).toBe(200);
     const view=first.json<{quote:Offer;digest:string}>();
@@ -96,7 +112,7 @@ it("requires reviewed, versioned consent and a qualifying direct first payment i
       expect(result.map(r=>r.replay).sort()).toEqual([false,true]);
       return quote.quote;
     };
-    expect(await referral.profile(a.subject)).toMatchObject({paidInvitees:0,available:0,discountBps:2500,commissionBps:0});
+    expect(await referral.profile(a.subject)).toMatchObject({paidInvitees:0,available:0,discountBps:2000,commissionBps:0});
     const access=(subject:string,app:number,action="status")=>post({action,version:"test",subject},app,"/v1/commercial");
     expect((await access(a.subject,0)).json<{entitled:boolean}>().entitled).toBe(false);
     const prepaid=await pay(a.subject,12);
@@ -113,7 +129,7 @@ it("requires reviewed, versioned consent and a qualifying direct first payment i
       .rejects.toThrow("outstanding membership");
     await db.query("update referral_members set personal_revision=1,personal_clearance=$1 where subject=$2",["fixture-approved",a.subject]);
     const standard=await pay(d.subject,1);
-    expect(standard.term.totalMinor).toBe(2000);
+    expect(standard.term.totalMinor).toBe(1600);
     await save(1,true);
     expect((await post({...confirmation,subject:b.subject})).statusCode).toBe(409);
     const paid=await pay(b.subject,12);
@@ -122,36 +138,41 @@ it("requires reviewed, versioned consent and a qualifying direct first payment i
     expect(paid.notice.refund).toContain("first request time");
     const renewal=await pay(b.subject,1);
     await pay(c.subject,1,"excluded");
-    const awards=(await db.query<{held:string;starts_ms:number}>(`select decision->>'$.heldMinor' held,starts_ms
-      from membership_rewards where payee=$1 order by starts_ms`,[a.subject])).rows;
-    expect(awards.map(r=>Number(r.held))).toEqual([0,425]);
-    expect(Number(awards[0]!.starts_ms)).toBe(prepaid.term.end);
+    expect(paid.term.totalMinor).toBe(22420);
+    expect(renewal.term.totalMinor).toBe(2000);
+    const child=await member(b.code);
+    await pay(child.subject,1);
+    expect(await referral.profile(b.subject)).toMatchObject({paidInvitees:1,heldMinor:"240"});
+    // C's order pays B alone. A keeps only the original direct monthly entries.
     const summary=await referral.profile(a.subject);
-    expect(summary).toMatchObject({available:2,paidInvitees:2,commissionBps:2500,heldMinor:"425",availableMinor:"0",
-      prepaid:{nextStart:prepaid.term.end}});
+    expect(summary).toMatchObject({available:0,paidInvitees:3,commissionBps:1500,heldMinor:"3663",
+      availableMinor:"0",prepaid:{canWithdraw:false,nextStart:null}});
+    expect(summary.schedule.map(s=>s.amountMinor)).toEqual(["228",...Array<string>(11).fill("285"),"300"]);
     expect(JSON.stringify(summary)).not.toContain(b.subject);
+    await expect(reviews.run(who(a.subject),{action:"review",months:3,locale:"zh"})).rejects.toThrow();
+    await expect(referral.claim(a.subject,b.code)).rejects.toThrow();
     const next=await reviews.run(who(a.subject),{action:"review",locale:"zh",months:12});
-    expect(next.quote.term.totalMinor).toBe(19550);
+    expect(next.quote.term.totalMinor).toBe(22800);
     expect(JSON.stringify(next)).not.toContain(paid.id);
     expect(next.quote.firstPurchase).toBe(false);
     const now=Date.now();
     const cancel={requestedAt:now,terminatedAt:now,returnedMinor:0,cause:"customer" as const};
     const id=randomUUID();
     const result=await ledger.cancellation(who(b.subject),paid.id,id,cancel);
-    expect(result.dueMinor).toBe(20400);
+    expect(result.dueMinor).toBe(22420);
     const partial = {...cancel,returnedMinor:2000};
     const partialId = randomUUID();
     const again = new PrepaidLedger(db,()=>now+86400000);
-    expect((await again.cancellation(who(b.subject),paid.id,partialId,partial)).dueMinor).toBe(18400);
+    expect((await again.cancellation(who(b.subject),paid.id,partialId,partial)).dueMinor).toBe(20420);
     await expect(again.cancellation(who(b.subject),paid.id,randomUUID(),cancel)).rejects.toThrow("Reconcile");
     await expect(again.cancellation(who(b.subject),paid.id,randomUUID(),{...partial,requestedAt:now+1}))
       .rejects.toThrow("Reconcile");
     await expect(again.cancellation(who(b.subject),paid.id,randomUUID(),{...partial,terminatedAt:now+1}))
       .rejects.toThrow("Reconcile");
     await expect(again.cancellation(who(b.subject),paid.id,partialId,cancel)).rejects.toThrow("already recorded");
-    const finalReview = {...cancel,returnedMinor:20400};
+    const finalReview = {...cancel,returnedMinor:22420};
     expect((await again.cancellation(who(b.subject),paid.id,randomUUID(),finalReview)).dueMinor).toBe(0);
-    expect((await again.cancellation(who(b.subject),paid.id,partialId,partial)).dueMinor).toBe(18400);
+    expect((await again.cancellation(who(b.subject),paid.id,partialId,partial)).dueMinor).toBe(20420);
     expect((await db.query("select id from membership_refund_reviews where review_id=$1",[paid.id])).rows).toHaveLength(3);
     const restored = (await restore(b.subject)).json<Receipt>().confirmation;
     expect(restored.quote).toEqual(renewal);
@@ -164,9 +185,77 @@ it("requires reviewed, versioned consent and a qualifying direct first payment i
       else expect(response.statusCode).toBe(403);
     }
     expect(await ledger.cancellation(who(b.subject),paid.id,id,cancel)).toEqual(result);
-    await expect(reviews.run(who(a.subject),{...confirmation,id:next.quote.id,digest:next.digest})).rejects.toThrow();
-    expect((await pay(a.subject,12)).term.totalMinor).toBe(19975);
-    expect(await referral.profile(a.subject)).toMatchObject({available:0,paidInvitees:1,heldMinor:"0"});
+    expect(await referral.profile(a.subject)).toMatchObject({available:0,paidInvitees:3,heldMinor:"300"});
+    const when=renewal.term.end+1;
+    const rules=new WithdrawalRules(db),payout=new Payouts(db,()=>when);
+    const sw=(allowed:boolean,revision:number,code?:string)=>rules.change(owner,{
+      allowed,revision,...(code?{code}:{}),confirmed:true,reason:"Review in isolation"
+    });
+    const release={id:renewal.id,month:1,amountMinor:"300",reference:"fixture-reviewed",confirmed:true as const};
+    await expect(new InstallmentReview(db).approve(owner,release)).rejects.toThrow();
+    const reviewer=new InstallmentReview(db,()=>when);
+    expect((await reviewer.list()).rows.length).toBeGreaterThan(0);
+    await reviewer.approve(owner,release);
+    await expect(reviewer.approve(owner,release)).rejects.toThrow();
+    const currentProgram=new ReferralProgram(db,()=>when,true,true);
+    const profile=()=>currentProgram.profile(a.subject);
+    expect(await profile()).toMatchObject({availableMinor:"300",prepaid:{canWithdraw:false}});
+    await expect(payout.request(a.subject,randomUUID())).rejects.toThrow();
+    vi.stubEnv("CREDITS_MEMBER_COMMISSION_REVIEW","");
+    await expect(sw(true,0)).rejects.toThrow();
+    vi.stubEnv("CREDITS_MEMBER_COMMISSION_REVIEW","fixture-approved");
+    await sw(false,0,a.code);
+    await sw(true,0);
+    await expect(sw(false,0)).rejects.toThrow();
+    await expect(payout.request(a.subject,randomUUID())).rejects.toThrow();
+    await sw(false,1);
+    await sw(true,2);
+    expect((await rules.list(a.code)).rows[0]).toMatchObject({allowed:false});
+    await sw(true,1,a.code);
+    expect(await profile()).toMatchObject({prepaid:{canWithdraw:true}});
+    const id1=randomUUID();
+    await payout.request(a.subject,id1);
+    const payeeId=(await db.query<{id:string}>("select cast(payee_id as char) id from commission_requests where id=$1",[id1])).rows[0]!.id;
+    // The staff read must observe the same service month as the release and request.
+    const pending=async(program:ReferralProgram)=>(await program.settings()).requests.find(r=>r.id===id1);
+    expect(await pending(referral)).toMatchObject({canSettle:false});
+    expect(await pending(currentProgram)).toMatchObject({canSettle:true});
+    const evidence={id:id1,payeeId,amountMinor:"300",reference:"test-cash-out",confirmed:true};
+    await sw(false,2,a.code);
+    expect(await pending(currentProgram)).toMatchObject({canSettle:false});
+    await expect(payout.clear(owner,evidence)).rejects.toThrow();
+    await sw(true,3,a.code);
+    expect(await pending(currentProgram)).toMatchObject({canSettle:true});
+    await sw(false,3);
+    expect(await pending(currentProgram)).toMatchObject({canSettle:false});
+    await expect(payout.clear(owner,evidence)).rejects.toThrow();
+    await rules.cancel(owner,{id:id1,confirmed:true,reason:"No external transfer"});
+    expect(await profile()).toMatchObject({availableMinor:"300",prepaid:{canWithdraw:false}});
+
+    // Off disables cash only. A second attempt cannot promise a reserved balance.
+    await save(2,true,when);
+    const later=new PrepaidReviews(db,()=>when);
+    const apply={action:"review" as const,months:1 as const,locale:"zh" as const,useCommission:true as const};
+    const active=who(a.subject);
+    const renewed=await later.run(who(b.subject),{action:"review",months:1,locale:"zh"});
+    expect(renewed.quote).toMatchObject({firstPurchase:false,externalMinor:2000});
+    const use=await later.run(active,apply);
+    expect(use.quote).toMatchObject({spendableMinor:300,offsetMinor:300,externalMinor:1700});
+    const spendId=use.quote.id;
+    await later.run(active,{...confirmation,id:spendId,digest:use.digest});
+    await expect(later.run(active,apply)).rejects.toThrow();
+    expect(await profile()).toMatchObject({availableMinor:"0"});
+    const spendLedger=new PrepaidLedger(db,()=>when);
+    const spent={id:spendId,paidAt:when,amountMinor:1700,currency:"CNY" as const,reference:randomUUID(),conflictReview:"clear" as const};
+    await expect(spendLedger.record(active,{...spent,amountMinor:2000})).rejects.toThrow();
+    await spendLedger.record(active,spent);
+    const full={requestedAt:when,terminatedAt:when,cause:"provider" as const,returnedMinor:0};
+    await expect(spendLedger.cancellation(active,spendId,id,full)).rejects.toThrow();
+    expect(await spendLedger.cancellation(active,spendId,randomUUID(),full)).toMatchObject({
+      targetMinor:2000,externalTargetMinor:1700,dueMinor:1700,restoreOffsetMinor:300});
+    await expect(spendLedger.cancellation(active,spendId,randomUUID(),{...full,returnedMinor:2000})).rejects.toThrow();
+    expect(await spendLedger.cancellation(active,spendId,randomUUID(),{...full,returnedMinor:1700})).toMatchObject({dueMinor:0});
+    expect(await profile()).toMatchObject({availableMinor:"300",prepaid:{canWithdraw:false}});
     expect((await db.query("select id from commercial_quotes where subject=$1",[b.subject])).rows).toHaveLength(0);
   } finally { await app.close(); }
 });

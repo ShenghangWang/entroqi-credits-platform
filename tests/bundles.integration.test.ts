@@ -6,10 +6,11 @@ import {Benefits} from '../src/referrals/benefits.js';
 import {meter,balance} from '../src/referrals/meter.js';
 import {AlipayOrders} from '../src/checkout/orders.js';
 import {setSafetyPeriod} from '../src/referrals/safety.js';
+import { WithdrawalRules } from '../src/referrals/withdrawals.js';
 import {Payouts} from '../src/referrals/payouts.js';
 import {featureCoverage} from '../src/pricing/feature-policy.js';
 import {ReferralProgram} from '../src/referrals/program.js';
-import {beforeAll,beforeEach,afterAll,it,expect} from 'vitest';
+import {beforeAll,beforeEach,afterAll,afterEach,vi,it,expect} from 'vitest';
 import {createRequire} from 'node:module';import {randomUUID} from 'node:crypto';
 import mysql,{type Connection} from 'mysql2/promise';
 import {createDatabase,type Database} from '../src/db/pool.js';import {loadEnv} from '../src/config/env.js';
@@ -28,6 +29,11 @@ const credentials:ServiceCredential[]=companyApplications.map((r,i)=>({token:Str
 const owner={id:'company-owner',token:'o'.repeat(43),applications:companyApplications.map(r=>r.application),pricingPermissions:['read','write','publish'] as ('read'|'write'|'publish')[]};
 const terms=(months:IntervalMonths=1,days=30,available=true):SubscriptionTerms=>({schemaVersion:2,model:'subscription',intervalMonths:months,available,trial:{enabled:days>0,days},renewal:'manual'});
 const subs=()=>new SubscriptionCatalog(db,()=>now),service=()=>new CommercialService(db,()=>now);
+afterEach(()=>vi.unstubAllEnvs());
+async function allowCashout(){
+  if(!process.env.CREDITS_MEMBER_COMMISSION_REVIEW)vi.stubEnv('CREDITS_MEMBER_COMMISSION_REVIEW','fixture-only');
+  await new WithdrawalRules(db).change(owner.id,{revision:0,confirmed:true,allowed:true,reason:'Isolated test approval'});
+}
 async function reset(){const[rows]=await connection.query<mysql.RowDataPacket[]>("select table_name from information_schema.tables where table_schema=database() and table_type='BASE TABLE' and table_name<>'schema_migrations'");await connection.query('set foreign_key_checks=0');try{for(const row of rows){const name=String(row.TABLE_NAME??row.table_name);if(!/^[a-z0-9_]+$/i.test(name))throw new Error('Unexpected table');await connection.query('delete from `'+name+'`');}}finally{await connection.query('set foreign_key_checks=1');}}
 beforeAll(async()=>{connection=await mysql.createConnection(env.mysql)});beforeEach(async()=>{await reset();await registerCompanyApplications(connection);now=Date.now()});afterAll(async()=>{await reset();await connection.end();await db.close()});
 async function draft(index=0,months:IntervalMonths=1,price='79.00',days=30,available=true){
@@ -517,6 +523,7 @@ it('holds verified commission, settles only once, offsets refunds and cancels st
   await expect(closeCustomer(db,COMPANY_ISSUER,ref.subject,true)).rejects.toThrow(/responsibilities/);
   await finalFixture();
   const id=String((await db.query('select user_id from customer_external_identities where subject=$1',[ref.subject])).rows[0]!.user_id);
+  await allowCashout();
   const key=randomUUID();await Promise.all([payout.request(ref.subject,key),payout.request(ref.subject,key)]);
   await expect(payout.request(ref.subject,randomUUID())).rejects.toThrow();
   const clear={payeeId:id,id:key,confirmed:true,reference:'external-0001',amountMinor:'1960'};
@@ -831,6 +838,7 @@ it('pays only the direct member on repeat purchases and keeps paid history throu
   now+=8*86400000;
   await finalFixture();
   const id=randomUUID(),payout=new Payouts(db,()=>now);
+  await allowCashout();
   await payout.request(b.subject,id);
   const r=(await p.settings()).requests[0]!;
   await payout.clear(owner.id,{id,payeeId:String(r.payeeId),amountMinor:'2450',confirmed:true,reference:'verified-reference'});
@@ -995,6 +1003,7 @@ it('holds direct earnings until full China days AND merchant finality, then free
   await expect(payouts.request(ref.subject,randomUUID())).rejects.toThrow();
   finished=true;await final();await final();
   expect(await profile()).toMatchObject({availableMinor:'980',heldMinor:'0'});
+  await allowCashout();
   const id=randomUUID();await payouts.request(ref.subject,id);
   const row=(await p.settings()).requests[0]!;
   await expect(orders.refund(orderNo)).rejects.toThrow(/Pending provider/);

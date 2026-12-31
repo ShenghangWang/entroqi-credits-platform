@@ -1,9 +1,9 @@
 <script lang="ts">
 export type MembershipEditor = {
   defaultView:'membership'; monthly:string
-  prepaid:{quarterly:string;halfYear:string;annual:string;discountEnabled:boolean;commissionEnabled:boolean}
+  prepaid:{annual:string;discountEnabled:boolean;commissionEnabled:boolean}
   commissionBps:number; discountBps:number
-  commissionBasis:'first_paid_month'; personalEligibilityDefault:false
+  commissionBasis:'each_paid_month'; withdrawalsDefault:false
   settlementReview:'manual'; renewal:'manual'; draftOnly:true
 }
 </script>
@@ -26,13 +26,15 @@ type Scenario = {
 type Proposal = {
   expectedRevision:number; validUntil:number; termsVersion:string; evidenceNote:string
   prepaid?: MembershipEditor['prepaid']
+  metered?: {marginBps:number;ai:string;storage:string;compute:string}
   scenario:Scenario; weights:{application:string;weight:number}[]
   comparison:{commissionBps:number;discountBps:number;paidMonths:number;termDays:number;usedDays:number}
 }
 type Review = {
   proposal:Proposal; fingerprint:string; passesFloor:boolean
+  metered?:{priceMinor:string;marginBps:number;chargeEnabled:false}
   snapshot:{amountMinor:string;lines:{application:string;amountMinor:string}[]}
-  schedule?: {months:number;totalMinor:string;discountedMonthMinor:string;firstContributionMinor:string;coversTarget:boolean}[]
+  schedule?: {months:number;totalMinor:string;discountedMonthMinor:string;invitedTotalMinor:string;firstCommissionMinor:string;laterCommissionMinor:string;totalCommissionMinor:string;firstContributionMinor:string;coversTarget:boolean}[]
   model:{
     monthlyMinor:string; discountMinor:string; commissionMinor:string; firstMonthMinor:string
     renewalWithCommissionMinor:string; noRewardsMinor:string; discountOnlyMinor:string
@@ -43,7 +45,7 @@ type Review = {
 type Revision = { versionId:string; revision:number; actor:string; review:Review }
 const props=defineProps<{products:Product[]; policy:MembershipEditor}>()
 type Summary = {
-  versionId:string; revision:number; termsVersion:string; fingerprint:string; discountBps:number
+  versionId:string; revision:number; termsVersion:string; fingerprint:string; discountBps:number; commissionBps:number
   totals:{months:number;totalMinor:string}[]; blocked:string|null; validUntil:number
 }
 type Publication = {schemaReady:boolean; sequence:number; active:Summary|null; candidate:Summary|null; canPublish:boolean}
@@ -71,6 +73,7 @@ const empty = ():Proposal => ({
   expectedRevision:0, termsVersion:'', evidenceNote:'', validUntil:Date.now()+30*86400000,
   weights:props.products.map(({application})=>({application,weight:1})),
   prepaid:{...props.policy.prepaid},
+  metered:{marginBps:2000,ai:'0',storage:'0',compute:'0'},
   comparison:{commissionBps:props.policy.commissionBps,discountBps:props.policy.discountBps,paidMonths:3,termDays:30,usedDays:10},
   scenario:{
     retailPrice:props.policy.monthly, salesVolume:'0', monthlyFixedCost:'0', supportMinutes:'', supportHourlyCost:'',
@@ -86,6 +89,7 @@ function ratesOf(p:Proposal) {
   const {paymentFeeBps,taxReserveBps,refundReserveBps,targetMarginBps}=p.scenario
   const {commissionBps,discountBps}=p.comparison
   return {
+    meteredMargin:(p.metered?.marginBps??2000)/100,
     paymentFeeBps:paymentFeeBps/100, taxReserveBps:taxReserveBps/100, refundReserveBps:refundReserveBps/100,
     targetMarginBps:targetMarginBps/100, commissionBps:commissionBps/100, discountBps:discountBps/100,
   }
@@ -96,6 +100,7 @@ const proposal=computed(()=>{
   const r=rates.value
   return {
     ...form.value,
+    ...(form.value.metered?{metered:{...form.value.metered,marginBps:bps(r.meteredMargin)}}:{}),
     scenario:{...form.value.scenario,paymentFeeBps:bps(r.paymentFeeBps),taxReserveBps:bps(r.taxReserveBps),
       refundReserveBps:bps(r.refundReserveBps),targetMarginBps:bps(r.targetMarginBps)},
     comparison:{...form.value.comparison,commissionBps:bps(r.commissionBps),discountBps:bps(r.discountBps)},
@@ -119,8 +124,7 @@ const cards = computed(() => {
   const p = form.value.prepaid
   if (!p) return []
   const terms = [
-    ['月付', 1, form.value.scenario.retailPrice], ['季付', 3, p.quarterly],
-    ['半年付', 6, p.halfYear], ['年付', 12, p.annual],
+    ['月付', 1, form.value.scenario.retailPrice], ['年付', 12, p.annual],
   ] as const
   const bps = proposal.value.comparison.discountBps
   return terms.map(([name, months, rate]) => {
@@ -131,6 +135,7 @@ const cards = computed(() => {
     return {
       name, months, unit: valid ? money(String(value)) : '—',
       total: valid ? money(String(value * BigInt(months))) : '—',
+      invited:reward?money(String(value*BigInt(months)-value*BigInt(bps)/10000n)):null,
       discounted: reward ? money(String(value - value * BigInt(bps) / 10000n)) : null,
     }
   })
@@ -152,17 +157,20 @@ async function run(operation:()=>Promise<void>){
 }
 function openLatest(){
   const latest=versions.value[0]
-  const draft:Proposal=latest?JSON.parse(JSON.stringify(latest.review.proposal)):empty()
+  const legacy=latest?.review.proposal.prepaid && 'quarterly' in latest.review.proposal.prepaid
+  const draft:Proposal=latest&&!legacy?JSON.parse(JSON.stringify(latest.review.proposal)):empty()
   draft.expectedRevision=latest?.revision ?? 0
   if(!draft.prepaid){
     draft.prepaid=empty().prepaid
     // A monthly draft keeps its original comparison rates when adding term fields.
   }
+  draft.metered ??= empty().metered
   form.value=draft
   rates.value=ratesOf(draft)
   original.value=JSON.stringify(proposal.value)
   ready.value=true
-  preview.value=latest?.review.schedule ? latest.review : undefined
+  if(legacy)message.value="旧版方案仅保留历史记录。当前显示新版默认值，请重新填写成本并测算。"
+  preview.value=!legacy && latest?.review.schedule ? latest.review : undefined
 }
 async function load(){
   dismiss()
@@ -255,10 +263,10 @@ onMounted(refresh)
           <p class="row">
             <strong v-for="item in target.totals" :key="item.months">{{ item.months }} 个月 {{ money(item.totalMinor) }}</strong>
           </p>
-          <p>邀请优惠 {{ target.discountBps/100 }}% · 现金佣金关闭 · 手动续订</p>
+          <p>邀请优惠 {{ target.discountBps/100 }}% · 逐月奖励 {{ target.commissionBps ? target.commissionBps/100 + "%" : "关闭" }} · 手动续订</p>
           <p>成本依据有效至 {{ new Date(target.validUntil).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}) }}（北京时间）</p>
           <label>操作原因<input v-model.trim="reason" required minlength="5" maxlength="300" /></label>
-          <label class="decision"><input v-model="confirmed" type="checkbox" required />我已核对四档价格、条款及成本。此操作会使未确认的旧报价失效，已付权益保留。</label>
+          <label class="decision"><input v-model="confirmed" type="checkbox" required />我已核对两档价格、条款及成本。此操作会使未确认的旧报价失效，已付权益保留。</label>
           <div class="row"><button type="button" @click="dismiss">取消</button>
             <button class="primary" type="submit" :disabled="!confirmed || reason.length<5 || dirty">{{ decision==='publish'?'确认发布全站会员':'确认撤回全站会员' }}</button>
           </div>
@@ -275,16 +283,16 @@ onMounted(refresh)
           <div class="term-title"><strong>{{ item.name }}</strong><small>{{ item.months }} 个月</small></div>
           <p><b>{{ item.unit }}</b> / 月</p>
           <span>一次预付 {{ item.total }}</span>
-          <small v-if="item.discounted">优惠月 {{ item.discounted }}</small>
+          <small v-if="item.discounted">受邀首付 {{ item.invited }} · 首月 {{ item.discounted }}</small>
         </article>
       </div>
       <div class="reward-rules">
         <div>邀请优惠 <strong>{{ form.prepaid?.discountEnabled ? '开启' : '关闭' }} · {{ rates.discountBps }}%</strong></div>
-        <div>首月佣金 <strong>{{ form.prepaid?.commissionEnabled ? '开启' : '关闭' }} · {{ rates.commissionBps }}%</strong></div>
-        <div>个人佣金资格 <strong>默认关闭</strong></div>
+        <div>逐月奖励 <strong>{{ form.prepaid?.commissionEnabled ? '开启' : '关闭' }} · {{ rates.commissionBps }}%</strong></div>
+        <div>提现权限 <strong>默认仅站内抵扣</strong></div>
         <div>佣金结算 <strong>人工审核</strong></div>
       </div>
-      <p class="explain">仅限直接邀请的首次付款。佣金按首月实付金额计算，续订不计佣。每人奖励一个优惠月，已预付的服务期结束后连续计时，停订不顺延。</p>
+      <p class="explain">受邀人仅首购首月减免。邀请人按直接受邀人每月外部实付金额计提，停订后续费仍有效。提现权限在「邀请与佣金」中管理。</p>
     </section>
     <MembershipOrders v-if="publication?.schemaReady" embedded />
     <form v-if="ready" @submit.prevent="calculate">
@@ -293,8 +301,6 @@ onMounted(refresh)
         <div class="fields">
           <label>全站月费（元）<input v-model.trim="form.scenario.retailPrice" required inputmode="decimal" placeholder="输入总价" /></label>
           <template v-if="form.prepaid">
-            <label>季付月均价（元）<input v-model.trim="form.prepaid.quarterly" required inputmode="decimal" /></label>
-            <label>半年付月均价（元）<input v-model.trim="form.prepaid.halfYear" required inputmode="decimal" /></label>
             <label>年付月均价（元）<input v-model.trim="form.prepaid.annual" required inputmode="decimal" /></label>
           </template>
           <label>条款版本<input v-model.trim="form.termsVersion" required maxlength="128" placeholder="例如 v1" /></label>
@@ -324,15 +330,25 @@ onMounted(refresh)
         <div class="fields weights">
           <label v-for="item of form.weights" :key="item.application">{{ nameOf(item.application) }} · 权重<input v-model.number="item.weight" type="number" required min="1" /></label>
         </div>
+        <details v-if="form.metered" class="metered">
+          <summary>按量服务 · 另行测算</summary>
+          <p>填写一个账期内超出套餐的供应商成本（元），包括缓存、流量及请求费。合计后按目标毛利率倒算，最终向上取整到分。仅供测算，不计入会员费或自动扣款。</p>
+          <div class="fields">
+            <label>AI 调用成本<input v-model.trim="form.metered.ai" required inputmode="decimal" /></label>
+            <label>存储与流量成本<input v-model.trim="form.metered.storage" required inputmode="decimal" /></label>
+            <label>云计算成本<input v-model.trim="form.metered.compute" required inputmode="decimal" /></label>
+            <label>用量目标毛利率（%）<input v-model.number="rates.meteredMargin" type="number" min="0" max="99.99" step="0.01" required /></label>
+          </div>
+        </details>
         <h4>邀请奖励与退款模拟</h4>
-        <p>按一位直接受邀人计算，假设邀请人会用完一个月的优惠。草稿仅供演练，不发放奖励。优惠月从已付期和排队优惠结束后连续计算，停订不停表，过期不补。</p>
+        <p>奖励须经合规审核。每月服务结束、安全期届满且退款风险解除后方可核准。余额抵扣部分不重复计奖。</p>
         <div class="fields">
           <template v-if="form.prepaid">
-            <label><input v-model="form.prepaid.discountEnabled" type="checkbox" />启用邀请优惠月</label>
-            <label><input v-model="form.prepaid.commissionEnabled" type="checkbox" />允许已审核的邀请人获得首月佣金</label>
+            <label><input v-model="form.prepaid.discountEnabled" type="checkbox" />启用受邀人首购首月优惠</label>
+            <label><input v-model="form.prepaid.commissionEnabled" type="checkbox" />启用直接邀请逐月奖励</label>
           </template>
-          <label>首笔实付首月佣金（%）<input v-model.number="rates.commissionBps" type="number" required min="0" max="99" step="0.01" /></label>
-          <label>邀请人减免比例（%）<input v-model.number="rates.discountBps" type="number" required min="0" max="99" step="0.01" /></label>
+          <label>逐月奖励比例（%）<input v-model.number="rates.commissionBps" type="number" required min="0" max="99" step="0.01" /></label>
+          <label>受邀人首月减免比例（%）<input v-model.number="rates.discountBps" type="number" required min="0" max="99" step="0.01" /></label>
           <label>受邀人付费月数<input v-model.number="form.comparison.paidMonths" type="number" required min="1" max="12" /></label>
           <label>退款示例 · 当期天数<input v-model.number="form.comparison.termDays" type="number" required min="28" max="31" /></label>
           <label>退款示例 · 已用天数<input v-model.number="form.comparison.usedDays" type="number" required min="0" :max="form.comparison.termDays" /></label>
@@ -342,22 +358,25 @@ onMounted(refresh)
     </form>
     <section v-if="preview && model" class="results" aria-label="全站会员测算结果">
       <div class="row">
+        <p v-if="preview.metered">按量服务参考价 {{money(preview.metered.priceMinor)}} · 目标毛利率 {{preview.metered.marginBps/100}}% · 独立测算，未收费</p>
         <h4>{{ money(preview.snapshot.amountMinor) }} / 月 · {{ form.comparison.paidMonths }} 个月累计贡献</h4>
         <button type="button" class="primary" :disabled="busy || !dirty || !key" @click="save">仅保存草稿</button>
       </div>
       <div v-if="preview.schedule">
-        <h4>各期限测算 · 仅限直接邀请的首次付款</h4>
-        <p>首月压力测算同时计入买家享受优惠、邀请人最高减免与已启用的首月佣金。续订不再计佣。</p>
+        <h4>各期限测算 · 直接邀请</h4>
+        <p>按启用的优惠和逐月奖励测算。首月和后续月份均须达到目标贡献率。</p>
         <dl class="totals">
           <div v-for="term in preview.schedule" :key="term.months">
             <dt>{{ term.months }} 个月 · 预付 {{ money(term.totalMinor) }}</dt>
-            <dd>优惠月 {{ money(term.discountedMonthMinor) }}</dd>
+            <dd>受邀首付 {{ money(term.invitedTotalMinor) }}</dd>
+            <p>首月实付 {{ money(term.discountedMonthMinor) }} · 奖励 {{money(term.firstCommissionMinor)}}</p>
+            <p v-if="term.months>1">其后每月奖励 {{money(term.laterCommissionMinor)}} · 全期合计 {{money(term.totalCommissionMinor)}}</p>
             <p :class="term.coversTarget?'good':'warn'">首月贡献 {{ money(term.firstContributionMinor) }} · {{ term.coversTarget?'达标':'未达标' }}</p>
           </div>
         </dl>
       </div>
       <details>
-      <summary>其他测算假设与退款示例（含未采用的持续付佣方案）</summary>
+      <summary>其他测算假设与退款示例（假定优惠和奖励均开启）</summary>
       <p>已扣除每笔直接成本与预留，未扣除公司固定开支。负数表示亏损。</p>
       <dl class="totals">
         <div><dt>无奖励</dt><dd>{{ money(model.noRewardsMinor) }}</dd></div>
@@ -366,9 +385,9 @@ onMounted(refresh)
         <div><dt>减免 + 每月佣金</dt><dd>{{ money(model.recurringMinor) }}</dd></div>
       </dl>
       <p>每月基础贡献 {{ money(model.monthlyMinor) }}，首笔扣除减免 {{ money(model.discountMinor) }} 和佣金 {{ money(model.commissionMinor) }} 后剩余 {{ money(model.firstMonthMinor) }}。持续付佣时每次续订贡献 {{ money(model.renewalWithCommissionMinor) }}。</p>
-      <p>邀请人实际使用优惠的月份贡献 {{ money(model.redeemedMinor) }}。此项单独检查，不重复扣除。</p>
+      <p>仅计算受邀人优惠时的首月贡献 {{ money(model.redeemedMinor) }}。此项单独检查，不重复扣除。</p>
       <p :class="preview.passesFloor && model.coversFirstMonthTarget && model.coversRedemptionTarget?'good':'warn'">
-        目标贡献率 · 基础月费{{ preview.passesFloor?'达标':'未达标' }} · 首笔含奖励{{ model.coversFirstMonthTarget?'达标':'未达标' }} · 优惠月{{ model.coversRedemptionTarget?'达标':'未达标' }}
+        目标贡献率 · 基础月费{{ preview.passesFloor?'达标':'未达标' }} · 首笔含奖励{{ model.coversFirstMonthTarget?'达标':'未达标' }} · 受邀首月{{ model.coversRedemptionTarget?'达标':'未达标' }}
       </p>
       <p>若按未用时长退款，应退本金 {{ money(model.refundMinor) }}，按剩余实收测算佣金 {{ money(model.adjustedCommissionMinor) }}。全额退款时佣金为零。实际退款资格须单独核实。</p>
       </details>

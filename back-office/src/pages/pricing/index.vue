@@ -95,7 +95,7 @@ async function refresh(){
     if(own!==generation) return
     const policy=data.canDraftMembership ? data.membershipEditor : undefined
     if (data.canDraftMembership && (!policy || policy.defaultView!=='membership' || policy.draftOnly!==true ||
-      policy.commissionBasis!=='first_paid_month' || policy.personalEligibilityDefault!==false ||
+      policy.commissionBasis!=='each_paid_month' || policy.withdrawalsDefault!==false ||
       policy.renewal!=='manual' || policy.settlementReview!=='manual')) {
       throw new Error('全站会员设置暂不可用，请刷新方案。')
     }
@@ -164,7 +164,7 @@ onBeforeUnmount(()=>{contractGeneration++;controller?.abort();if(timer)clearTime
   <main class="pricing-page">
     <header class="page-head">
       <div>
-        <p v-if="membershipOpen">全站会员可预付 1、3、6 或 12 个月，到期手动续订。测算和保存草稿不会改变在售价格或邀请奖励。</p>
+        <p v-if="membershipOpen">全站会员可预付 1 或 12 个月，到期手动续订。测算和保存草稿不会改变在售价格或邀请奖励。</p>
         <p v-else-if="loaded && historyOnly">分应用价格仅供查阅。历史合同保留原有权益，新报价使用全站会员。</p>
         <p v-else-if="loaded">分应用方案与全站会员独立。以下为单个产品的价格和历史记录，发布状态不代表结账已开放。</p>
       </div>

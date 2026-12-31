@@ -17,22 +17,20 @@ const mismatch = () => new ConflictError("Membership allocation needs reconcilia
 
 // Keep one cost envelope for the whole site. Costs and marketing reserves
 // must never be subtracted independently from each product's full sale price.
-export async function fundingFor(c:DatabaseClient,review:Review,sequence:number,term:Allocation,first:boolean) {
+export async function fundingFor(c:DatabaseClient,review:Review,sequence:number,term:Allocation) {
   const {scenario,cost} = review.snapshot;
   const direct = [cost.labor,cost.infrastructure,cost.supplier,cost.fixedFees,cost.risk]
     .reduce((sum,value)=>sum+moneyMinorUnits(value),0n);
   const fixed = new Decimal(scenario.monthlyFixedCost);
   const fixedShare = fixed.isZero() ? 0n : new Decimal(scenario.salesVolume).isZero() ? null :
     BigInt(fixed.mul(100).div(scenario.salesVolume).ceil().toFixed());
-  const reward = review.proposal.prepaid?.discountEnabled && first ?
-    BigInt(review.model.discountMinor) : 0n;
-  if (review.proposal.prepaid?.commissionEnabled || fixedShare === null) throw mismatch();
+  if (fixedShare === null) throw mismatch();
   const budgets = await Promise.all(review.snapshot.lines.map(line=>usageBudget(c,line.application)));
-  const lines = term.lines.map((month,index)=>{
+  const lines = term.lines.map(month=>{
     const amount = BigInt(month.paidMinor);
     const margin = reserve(amount,scenario.targetMarginBps);
     const available = amount-direct-reserve(amount,cost.revenueReserveBps)-(fixedShare>margin?fixedShare:margin)-
-      (index===0 ? reward : 0n);
+      (review.proposal.prepaid?.commissionEnabled ? amount*BigInt(review.proposal.comparison.commissionBps)/scale : 0n);
     if (available<0n) throw mismatch();
     const items = allocateMembership(amount,review.proposal.weights).map((part,i)=>{
       const {revision,value} = budgets[i]!;

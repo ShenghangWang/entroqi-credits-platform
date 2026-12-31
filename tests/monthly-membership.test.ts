@@ -93,6 +93,18 @@ describe("owner sensitivity review", () => {
       expenses:[{category:"infrastructure",label:"Shared",unitSize:"1",quantity:"1",unitRate:"4",currency:"CNY",fxToCny:"1"}]}),
     comparison:{paidMonths:3, commissionBps:5000, discountBps:2500, usedDays:10, termDays:30},
   });
+  it("aggregates fractional CNY usage once and binds a proposed gross margin to the saved revision",()=>{
+    const metered={marginBps:2000,ai:"89.999999999",storage:"10",compute:"0.000000001"};
+    const data={...proposal(),prepaid:{annual:"19",discountEnabled:true,commissionEnabled:true},metered};
+    const result=previewMembership(data,now);
+    expect(result.metered).toMatchObject({priceMinor:"12500",chargeEnabled:false});
+    const next=previewMembership({...data,metered:{...metered,ai:"90"}},now);
+    expect(next.metered?.priceMinor).toBe("12501");
+    expect(next.fingerprint).not.toBe(result.fingerprint);
+    expect(next.schedule).toEqual(result.schedule);
+    for(const invalid of [{marginBps:10000},{ai:"1e6"},{storage:"-0.01"},{extra:1}])
+      expect(()=>previewMembership({...data,metered:{...metered,...invalid}},now)).toThrow();
+  });
   it("charges one future discount at face value once and shows renewal exposure separately", () => {
     const input=proposal();
     expect(previewMembership(input, now)).toMatchObject({

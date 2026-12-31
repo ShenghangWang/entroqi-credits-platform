@@ -1,6 +1,8 @@
 import { MembershipPublication, type PublicationDecision, type ReceiptFilter } from "../pricing/membership-publication.js";
 import {setSafetyPeriod} from '../referrals/safety.js';
-import {ReferralDecisions} from '../referrals/decisions.js';
+import {ReferralDecisions, clearance} from '../referrals/decisions.js';
+import {WithdrawalRules} from '../referrals/withdrawals.js';
+import {InstallmentReview} from '../referrals/installments.js';
 import {Payouts} from '../referrals/payouts.js';
 import { ReferralProgram } from '../referrals/program.js';
 import {BundleRules,type BundleRule,type BundleReviewInput} from '../pricing/bundle-rules.js';
@@ -54,10 +56,31 @@ export function registerBackOfficePricing(app:FastifyInstance,db:Database,access
       if(!['developer','admin'].includes(op.role??'developer')||op.readOnlyReviewer||!companyApplications.every(a=>op.applications.includes(a.application))
         ||req.method!=='GET'&&!access.sameOrigin(req))return reply.code(403).send({message:'需要全产品管理权限。'});
     };
+    const withdrawals=new WithdrawalRules(db), installments=new InstallmentReview(db);
+    const root=base+'/referrals/withdrawals';
+    const code={type:'string',pattern:'^[A-F0-9]{16}$'},reason={type:'string',minLength:5,maxLength:300};
+    app.get<{Querystring:{code?:string;after?:string}}>(root,{preHandler:owner,schema:{querystring:{
+      type:'object',additionalProperties:false,properties:{code,after:code}
+    }}},(req,reply)=>execute(()=>withdrawals.list(req.query.code,req.query.after),reply));
+    app.post<{Body:Parameters<WithdrawalRules['change']>[1]}>(root,{preHandler:owner,bodyLimit:2048,schema:{body:{
+      type:'object',additionalProperties:false,required:['allowed','revision','reason','confirmed'],
+      properties:{code,allowed:{type:'boolean'},revision:{type:'integer',minimum:0},reason,confirmed:{const:true}}
+    }}},(req,reply)=>execute(()=>withdrawals.change(access.caller(req)!.id,req.body),reply));
+    app.post<{Body:Parameters<WithdrawalRules['cancel']>[1]}>(root+'/cancel',{preHandler:owner,bodyLimit:2048,schema:{body:{
+      type:'object',additionalProperties:false,required:['id','confirmed','reason'],
+      properties:{id:{type:'string',format:'uuid'},reason,confirmed:{const:true}}
+    }}},(req,reply)=>execute(()=>withdrawals.cancel(access.caller(req)!.id,req.body),reply));
+    app.get(root+'/installments',{preHandler:owner},(_,reply)=>execute(()=>installments.list(),reply));
+    app.post<{Body:Parameters<InstallmentReview['approve']>[1]}>(root+'/installments',{preHandler:owner,bodyLimit:1024,schema:{body:{
+      type:'object',additionalProperties:false,required:['id','month','amountMinor','reference','confirmed'],
+      properties:{id:{type:'string',format:'uuid'},month:{type:'integer',minimum:1,maximum:12},confirmed:{const:true},
+        amountMinor:{type:'string',pattern:'^[1-9][0-9]{0,15}$'},reference:{type:'string',pattern:'^[A-Za-z0-9_-]{6,96}$'}}
+    }}},(req,reply)=>execute(()=>installments.approve(access.caller(req)!.id,req.body),reply));
     const codes=base+'/referrals/codes';
     app.get<{Querystring:{code?:string;after?:string}}>(codes,{preHandler:codeAdmin,schema:{querystring:{type:'object',additionalProperties:false,
       properties:{code:{type:'string',pattern:'^[A-F0-9]{16}$'},after:{type:'string',pattern:'^[A-F0-9]{16}$'}}}}},
       (req,reply)=>execute(()=>decisions.list(req.query.code,req.query.after),reply));
+    if (!historyOnly) {
     app.post<{Body:{code:string;reason:string;enabled:boolean;revision:number;version:number}}>(codes+'/review',{preHandler:codeAdmin,bodyLimit:2048,schema:{body:{
       type:'object',additionalProperties:false,required:['code','reason','enabled','revision','version'],
       properties:{code:{type:'string',pattern:'^[A-F0-9]{16}$'},reason:{type:'string',minLength:5,maxLength:300},enabled:{type:'boolean'},
@@ -66,15 +89,18 @@ export function registerBackOfficePricing(app:FastifyInstance,db:Database,access
     app.post<{Body:{id:string;confirmed:boolean}}>(codes+'/confirm',{preHandler:codeAdmin,bodyLimit:256,schema:{body:{
       type:'object',additionalProperties:false,required:['id','confirmed'],properties:{id:{type:'string',format:'uuid'},confirmed:{const:true}}
     }}},(req,reply)=>execute(()=>decisions.confirm(access.caller(req)!.id,req.body.id,'code'),reply));
+    }
     app.get(base+'/referrals',{preHandler:owner},(_,reply)=>execute(()=>program.settings(),reply));
     app.post<{Body:Parameters<ReferralDecisions['preview']>[1]}>(base+'/referrals/review',{preHandler:owner,bodyLimit:2048,schema:{body:{
       type:'object',additionalProperties:false,required:['kind','reason'],properties:{
         kind:{enum:['members','unlink','personal']},version:{type:'integer',minimum:0},reason:{type:'string',minLength:5,maxLength:300},enabled:{type:'boolean'},
         revision:{type:'integer',minimum:0},code:{type:'string',pattern:'^[A-F0-9]{16}$'}}
-    }}},(req,reply)=>execute(()=>decisions.preview(access.caller(req)!.id,req.body),reply));
+    }}},(req,reply)=>historyOnly && req.body.kind!=='unlink'
+      ? reply.code(403).send({message:'请在提现权限中调整。'})
+      : execute(()=>decisions.preview(access.caller(req)!.id,req.body),reply));
     app.post<{Body:{id:string;confirmed:boolean}}>(base+'/referrals/confirm',{preHandler:owner,bodyLimit:256,schema:{body:{
       type:'object',additionalProperties:false,required:['id','confirmed'],properties:{id:{type:'string',format:'uuid'},confirmed:{const:true}}
-    }}},(req,reply)=>execute(()=>decisions.confirm(access.caller(req)!.id,req.body.id),reply));
+    }}},(req,reply)=>execute(()=>decisions.confirm(access.caller(req)!.id,req.body.id,historyOnly?'unlink':'owner'),reply));
     app.post<{Body:Parameters<ReferralProgram['update']>[1]}>(base+'/referrals',{preHandler:owner,schema:{body:{
       type:'object',additionalProperties:false,required:['scope','bps','expectedRevision','idempotencyKey','reason','reviewed'],
       properties:{scope:{type:'string'},bps:{type:'integer',minimum:0,maximum:9900},expectedRevision:{type:'integer',minimum:0},
@@ -142,7 +168,8 @@ export function registerBackOfficePricing(app:FastifyInstance,db:Database,access
       products: await Promise.all(visible.map(async row => ({...row, ...await catalog.history(row.priceProductCode)}))),
       permissions: operator.pricingPermissions,
       canDraftMembership: canDraft, historyOnly,
-      ...(canDraft ? {membershipEditor} : {}),
+      ...(canDraft ? {membershipEditor:{...membershipEditor,prepaid:{...membershipEditor.prepaid,
+        commissionEnabled:historyOnly && !!clearance()}}} : {}),
     };
   }, reply));
   app.post(base+'/calculate',{bodyLimit:32768,preHandler:guard('read')},(request,reply)=>execute(()=>calculateCostScenario(request.body),reply));

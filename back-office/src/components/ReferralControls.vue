@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ref} from 'vue'
 import {request} from '@/api/http'
-defineProps<{owner:boolean}>()
+defineProps<{owner:boolean;company?:boolean}>()
 const emit=defineEmits<{personal:[]}>()
 type Code={ownEnabled:boolean;ownConfigured:boolean;ownVersion:number;code:string;enabled:boolean;custom:boolean;version:number}
 type Registry={master:{revision:number;configured:boolean;enabled:boolean;reviewed:boolean};rows:Code[];more:boolean}
@@ -47,12 +47,12 @@ function toggle(e:Event){if((e.target as HTMLDetailsElement).open){status.value=
 </script>
 <template>
 <details class="referral-controls" @toggle="toggle">
-  <summary>推荐码与佣金资格</summary>
-  <p>本人佣金资格只决定该用户能否从直接推荐中赚取佣金。新受邀人佣金资格只影响今后首次使用此码的用户，包括注册时填写和个人中心补填。两项设置彼此独立，已接受邀请者的资格不变。</p>
-  <p>例如，甲关闭新受邀人资格后邀请乙，乙仍可获得优惠月。乙邀请丙时，只看乙推荐码的设置。丙的消费只可能给乙带来佣金。</p>
+  <summary>{{company?'解除直接邀请关系':'推荐码与佣金资格'}}</summary>
+  <p v-if="!company">本人佣金资格只决定该用户能否从直接推荐中赚取佣金。新受邀人佣金资格只影响今后首次使用此码的用户，包括注册时填写和个人中心补填。两项设置彼此独立，已接受邀请者的资格不变。</p>
+  <p v-if="!company">例如，甲关闭新受邀人资格后邀请乙，乙仍可获得优惠月。乙邀请丙时，只看乙推荐码的设置。丙的消费只可能给乙带来佣金。</p>
   <p v-if="error" role="alert">{{error}}</p><p v-if="status" role="status">{{status}}</p>
   <fieldset :disabled="busy||!!pending">
-    <div class="controls">
+    <div v-if="!company" class="controls">
       <form @submit.prevent="lookup(query.trim().toUpperCase())">
         <label>查找推荐码<input v-model="query" maxlength="16" pattern="[a-fA-F0-9]{16}" placeholder="16 位推荐码"/></label>
         <button>查找</button>
@@ -61,17 +61,17 @@ function toggle(e:Event){if((e.target as HTMLDetailsElement).open){status.value=
       <button type="button" @click="lookup(search,cursor)">刷新设置</button>
     </div>
     <template v-if="registry">
-      <p v-if="!registry.master.reviewed" class="notice">尚未登记法务和税务审核。普通用户佣金暂不可开启。</p>
+      <p v-if="!company&&!registry.master.reviewed" class="notice">尚未登记法务和税务审核。普通用户佣金暂不可开启。</p>
       <label>变更依据<input v-model.trim="reason" maxlength="300" placeholder="至少五个字符，不填联系方式"/></label>
-      <div class="controls">
+      <div class="controls" v-if="!company">
         <strong>新受邀人佣金总开关 · {{registry.master.enabled?'已开启':'已关闭'}}</strong>
         <template v-if="owner">
           <button type="button" role="switch" :aria-checked="registry.master.enabled" :disabled="!registry.master.reviewed&&!registry.master.configured" @click="preview('members')">{{registry.master.configured?'全部关闭':'全部开启'}}</button>
           <button type="button" :disabled="registry.master.configured&&!registry.master.reviewed" @click="preview('members',undefined,true)">重置全部新受邀人设置</button>
         </template>
       </div>
-      <p>总设置决定默认值。无推荐码注册不自动取得佣金资格。逐码调整仅影响变更后首次确认此码的用户。关闭时仍可获得推荐优惠月。</p>
-      <ul>
+      <p v-if="!company">总设置决定默认值。无推荐码注册不自动取得佣金资格。逐码调整仅影响变更后首次确认此码的用户。关闭时仍可获得推荐优惠月。</p>
+      <ul v-if="!company">
         <li v-for="r in registry.rows" :key="r.code">
           <code>{{r.code}}</code>
           <button v-if="owner" type="button" role="switch" :aria-checked="r.ownConfigured" :disabled="!registry.master.reviewed&&!r.ownConfigured"
@@ -81,8 +81,8 @@ function toggle(e:Event){if((e.target as HTMLDetailsElement).open){status.value=
           <button type="button" role="switch" :aria-checked="r.enabled" :disabled="!registry.master.reviewed&&!r.enabled" :aria-label="'推荐码 '+r.code+' 受邀人佣金'" @click="preview('code',r)">新受邀人佣金资格 · {{r.enabled?'开':'关'}}</button>
         </li>
       </ul>
-      <p v-if="!registry.rows.length">没有匹配的推荐码。</p>
-      <button v-if="registry.more" type="button" @click="lookup('',registry.rows.at(-1)?.code)">下一页</button>
+      <p v-if="!company&&!registry.rows.length">没有匹配的推荐码。</p>
+      <button v-if="!company&&registry.more" type="button" @click="lookup('',registry.rows.at(-1)?.code)">下一页</button>
       <form v-if="owner" @submit.prevent="preview('unlink')">
         <label>被推荐人的推荐码<input v-model="buyer" maxlength="16" pattern="[a-fA-F0-9]{16}" required/></label>
         <button>核对解除关系</button>

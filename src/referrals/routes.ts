@@ -27,7 +27,7 @@ export function registerReferrals(app:FastifyInstance,db:Database,keys:Buffer[],
       if (claimCode!==undefined && (!includeInvitation || source!==null || requestId!==undefined)) {
         return reply.code(400).send({error:'invalid_invitation_request'});
       }
-      if (prepaid && requestId) return reply.code(403).send({error:'no_rehearsal_payout'});
+      if (prepaid && !published && requestId) return reply.code(403).send({error:'no_rehearsal_payout'});
       await program.register(req.body);
       if(claimCode!==undefined)await program.claim(subject,claimCode);
       if(req.body.requestId)await new Payouts(db).request(req.body.subject,req.body.requestId);

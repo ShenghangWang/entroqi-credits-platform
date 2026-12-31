@@ -2,11 +2,11 @@ import { BadRequestError } from "../domain/errors.js";
 import { providerAmountCents } from "../payment/money.js";
 import { calendarPeriodEnd } from "./subscription-terms.js";
 
+export const saleDurations = [1, 12] as const;
+// Historical allocations and paid receipts may include retired periods.
 export const durations = [1, 3, 6, 12] as const;
 export type Duration = typeof durations[number];
 export interface PrepaidSettings {
-  quarterly: string;
-  halfYear: string;
   annual: string;
   discountEnabled: boolean;
   commissionEnabled: boolean;
@@ -30,14 +30,15 @@ export function rateMinor(minor: number, bps: number) {
   return Number(BigInt(minor) * BigInt(bps) / 10000n);
 }
 
-export function termRates(monthly: string, settings: PrepaidSettings) {
-  if (!settings || Object.keys(settings).sort().join(",") !== "annual,commissionEnabled,discountEnabled,halfYear,quarterly" ||
+export function termRates(monthly: string, settings: PrepaidSettings & { quarterly?: string; halfYear?: string }) {
+  const legacy = settings && Object.hasOwn(settings,"quarterly");
+  if (!settings || Object.keys(settings).sort().join(",") !== (legacy ? "annual,commissionEnabled,discountEnabled,halfYear,quarterly" : "annual,commissionEnabled,discountEnabled") ||
       typeof settings.discountEnabled !== "boolean" || typeof settings.commissionEnabled !== "boolean")
     throw new BadRequestError("Invalid prepaid terms");
-  const prices = { 1: providerAmountCents(monthly), 3: providerAmountCents(settings.quarterly),
-    6: providerAmountCents(settings.halfYear), 12: providerAmountCents(settings.annual) };
+  const prices = { 1: providerAmountCents(monthly), 3: legacy ? providerAmountCents(settings.quarterly!) : 0,
+    6: legacy ? providerAmountCents(settings.halfYear!) : 0, 12: providerAmountCents(settings.annual) };
   let previous = Number.MAX_SAFE_INTEGER;
-  for (const term of durations) {
+  for (const term of legacy ? durations : saleDurations) {
     const unit = prices[term];
     if (!unit || unit > previous || !Number.isSafeInteger(unit * 12))
       throw new BadRequestError("月均价必须大于零，且不能随期限延长而增加。");
@@ -55,8 +56,8 @@ export function awardWindow(id: string, bps: number, qualifiedAt: number, covere
 }
 
 export function allocateTerm(rates: ReturnType<typeof termRates>, months: Duration, now: number,
-  windows: RewardWindow[], covered?: Coverage) {
-  if (!durations.includes(months) || !Number.isSafeInteger(now) || now < 0) throw new BadRequestError("Invalid duration or start");
+  windows: RewardWindow[], covered?: Coverage, welcomeBps = 0) {
+  if (!rates[months] || !durations.includes(months) || !Number.isSafeInteger(now) || now < 0) throw new BadRequestError("Invalid duration or start");
   const start = Math.max(now, covered?.end ?? 0);
   // A renewal on a clamped anniversary (e.g. April 30 for a Jan 31
   // sequence) resumes that original day instead of losing the next window.
@@ -70,7 +71,8 @@ export function allocateTerm(rates: ReturnType<typeof termRates>, months: Durati
     // two lines, even across the shorter February billing boundary.
     const window = windows.find(w => !used.has(w.id) && w.start <= from && from < w.end);
     if (window) used.add(window.id);
-    const bps = window?.bps ?? 0;
+    // Preserve earned legacy benefits. Do not stack percentages.
+    const bps = window?.bps ?? (from === start ? welcomeBps : 0);
     const baseMinor = rates[months];
     const paidMinor = baseMinor - rateMinor(baseMinor, bps);
     if (paidMinor < 1) throw new BadRequestError("Invalid discounted month");

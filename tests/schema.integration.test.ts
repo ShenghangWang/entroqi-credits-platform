@@ -55,6 +55,7 @@ describe("phase 1 schema contract", () => {
     expect(entries).toContainEqual(["up", "000022_prepaid_reviews"]);
     expect(entries).toContainEqual(["up", "000023_membership_funding"]);
     expect(entries).toContainEqual(["up", "000024_membership_refund_requests"]);
+    expect(entries).toContainEqual(["up","000025_membership_commissions"]);
   });
 
   it("uses InnoDB for every migrated table in the qualified database", async () => {

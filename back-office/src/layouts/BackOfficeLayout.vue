@@ -90,7 +90,7 @@ async function logout(){
       </header>
       <div class="back-office-content">
         <MembershipOrders v-if="current.anchor==='orders'" :customer="customer" />
-        <SubscriptionBenefits v-else-if="current.anchor==='benefits'" />
+        <SubscriptionBenefits company v-else-if="current.anchor==='benefits'" />
         <ReferralPricing v-else-if="current.anchor==='invitations'" company />
         <RouterView v-else v-slot="{ Component }">
           <component v-if="route.path === '/back-office'" :is="Component" :active-console-page="current.anchor"

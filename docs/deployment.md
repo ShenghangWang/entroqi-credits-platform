@@ -38,7 +38,7 @@ Use the locked test runner and original console build dependencies. Check both d
 
 ### Fresh MySQL authentication
 
-Use `npm run db:status` with the same connection settings before and after an approved migration. It reads the complete migration list, including `000021_profile_invitations`, `000022_prepaid_reviews`, `000023_membership_funding` and `000024_membership_refund_requests`. Missing rows appear as `pending`. Check that each expected migration is listed as `up` after migration. This reports the migration ledger, so also verify the schema against the intended release in isolation.
+Use `npm run db:status` with the same connection settings before and after an approved migration. It reads the complete migration list, including `000021_profile_invitations`, `000022_prepaid_reviews`, `000023_membership_funding`, `000024_membership_refund_requests` and `000025_membership_commissions`. Missing rows appear as `pending`. Check that each expected migration is listed as `up` after migration. This reports the migration ledger, so also verify the schema against the intended release in isolation.
 
 For password authentication on the isolated MySQL 8.4 network, pin the server's own public authentication key before running the first migration, service or staff check. Obtain `public_key.pem` from the trusted database host or the specific Compose service data directory through an administrator-controlled channel. Inspect the public fingerprint. Never copy the server private key. With a locally trusted public file, set `MYSQL_SERVER_PUBLIC_KEY` to the single-line public SPKI produced by `openssl pkey -pubin -in /trusted/public_key.pem -outform DER | openssl base64 -A`. Pass the same value to the private service environment and operator tools. For Compose, start MySQL first, then add this value to the private env file before starting clients. The public key authenticates the password exchange only. Keep the database private.
 
@@ -111,7 +111,7 @@ Unified Credits CI builds the original Vue console and runs `verify:pricing-ui -
 
 Check the [operator workflows](company-console.md#daily-operations) first on a disposable copy matching the deployed staff grants. On the 39-table baseline through both 000017 migrations, keep all optional features off. Expect the registration count and saved pricing drafts to load. Expect an unavailable ledger and disabled membership publication. The staff service checks visible tables before reading the migration marker. Never grant schema-wide access to resolve a reporting error.
 
-On a migrated copy verify the 000023 and 000024 markers. Retain the existing issuer mapping. For the reports, grant staff only the following additional reads.
+On a migrated copy verify the 000023, 000024 and 000025 markers. Retain the existing issuer mapping. For the reports, grant staff only the following additional reads.
 
 | Table | Columns |
 | --- | --- |
@@ -120,18 +120,26 @@ On a migrated copy verify the 000023 and 000024 markers. Retain the existing iss
 | `membership_funding` | `review_id` |
 | `membership_refund_requests` | `review_id, requested_ms, reason` |
 | `membership_refund_reviews` | `id, review_id, recorded_ms, evidence` |
+| `membership_commissions` | `review_id` for visibility |
+| `membership_offsets` | `review_id` for visibility |
 
 The customer service needs read and insert on requests. Test with its actual scoped account. Block publication when the reporting tables are missing. Verify the columns with an authenticated lookup and a matching funded test order before rollout. Preserve the separation of payment writes. Test a funded order, an empty search, a reviewed order with a partial return, expired staff credentials and the previous package against the upgraded copy. An unavailable report must not imply zero activity. Snapshot the operator authority and authenticator key separately before any approved switch. If the sign-in or read checks fail, restore the prior staff package, leave publication closed and keep all financial and authorization history.
 
 ### Membership publication and usage
 
-Keep both new settings unset by default. Before any approved deployment, verify the encrypted restore point, run the forward migrations twice on a copy, check the schema ledger and confirm that the prior server still serves the existing accounts. Migration 000023 adds private allocations. Migration 000024 adds immutable customer requests. After a rollback preserve both tables, keep new sales closed and follow up on every pending request through the independent support channel. Earlier staff installations retain the draft editor. Keep the private service and the staff process on their distinct credentials and listeners.
+Keep both new settings unset by default. Before any approved deployment, verify the encrypted restore point, run the forward migrations twice on a copy, check the schema ledger and confirm that the prior server still serves the existing accounts. Migration 000023 adds private allocations. Migration 000024 adds immutable customer requests. Migration 000025 adds monthly awards and offsets. After a rollback preserve all four tables, keep new sales closed and follow up on every pending request through the independent support channel. Earlier staff installations retain the draft editor. Keep the private service and the staff process on their distinct credentials and listeners.
 
 - Only the isolated managed MFA staff server reads `CREDITS_STAFF_MEMBERSHIP_PUBLICATION=true`. Publication checks schema readiness, pricing permissions, all-application owner scope, latest revision, reason, confirmation, margin and cost expiry. It grants no payment permission.
 - A separate private service with `CREDITS_MEMBERSHIP_CATALOG=published` reads only approved offers. The published review mode rejects rehearsal and checkout together or separately. Use a separate, application-scoped usage credential for metered server requests. Treat unsettled reservations as spent until reconciled.
 - Roll back by closing new reviews first, removing these two flags and returning to the prior packages. Never reactivate legacy checkout as a fallback. Preserve receipts, benefit terms, ledger and schema. If paid rights or unsettled holds exist, keep compatible readers available until reconciliation. The destructive database teardown command is for disposable fixtures only.
 
-The dedicated staff process defaults to the catalog, administration and audit routes supported by both 000017 migrations. Keep `CREDITS_STAFF_REWARDS_ENABLED` unset for this configuration. The console receives the capability at login and session refresh. It skips the reward and subscription management panels and the server omits their API handlers. To enable those tools on a separately qualified installation, first verify migrations through 000021, scoped grants and the ledger recovery drill, then set `CREDITS_STAFF_REWARDS_ENABLED=true` and restart the staff process. This setting alone grants no commission clearance and does not open customer checkout.
+The dedicated staff process defaults to the catalog, administration and audit routes supported by both 000017 migrations. Keep `CREDITS_STAFF_REWARDS_ENABLED` unset for this configuration. The console receives the capability at login and session refresh. It skips the reward and subscription management panels and the server omits their API handlers. To enable those tools on a separately qualified installation, first verify migrations through 000025, scoped grants and the ledger recovery drill, then set `CREDITS_STAFF_REWARDS_ENABLED=true` and restart the staff process. This setting alone grants no commission clearance and does not open customer checkout.
+
+#### Monthly rewards and withdrawals
+
+On an isolated restored copy apply migration 000025 twice and check both new tables. Test the actual restricted credentials. The private service must record monthly commissions and balance offsets and reconcile both on refunds. Staff need the scoped reads for receipt, refund, balance and identity checks, approval updates to `membership_commissions`, audited rule inserts in `benefit_controls` and manual request resolution. Keep migration credentials separate. Rehearse denial for insufficient authority, refunds in progress, stale revisions and a disabled global or personal switch.
+
+Keep `CREDITS_MEMBER_COMMISSION_REVIEW` unset until the applicable legal, tax and settlement review covers the proposed reward program, including noncash use. On approval use the same evidence reference on each participating service. Changing the reference invalidates earlier global withdrawal authorization. Leave cash disabled by default. Freeze new activity and reconcile all approved amounts, reservations and outstanding manual transfers before rollback. Preserve both tables and audit history. Never downgrade active balances to a reader that omits offsets.
 
 #### Link company owners on the staff host
 

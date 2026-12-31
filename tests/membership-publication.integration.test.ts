@@ -43,7 +43,7 @@ async function save(expectedRevision:number, hourly="3", commissionEnabled=false
   const proposal = {expectedRevision,termsVersion:"test-v1",validUntil:Date.now()+86400000,
     evidenceNote:"Synthetic test costs only",weights:companyApplications.map(({application})=>({application,weight:1})),
     scenario:scenario({retailPrice:"20.00",monthlyFixedCost:"0",supportMinutes:"1",supportHourlyCost:hourly,paymentFeeBps:0}),
-    prepaid:{quarterly:"19",halfYear:"18",annual,discountEnabled:true,commissionEnabled},
+    prepaid:{annual,discountEnabled:true,commissionEnabled},
     comparison:{commissionBps:2500,discountBps:2500,paidMonths:3,termDays:30,usedDays:10}};
   const view=previewMembership(proposal,Date.now());
   await drafts.save(owner,{proposal,fingerprint:view.fingerprint,idempotencyKey:randomUUID()});
@@ -68,7 +68,7 @@ it("only quotes a reviewed catalog, protects customer confirmations and logs a s
   try {
     expect((await post({action:"provision"},"/v1/customer")).statusCode).toBe(200);
     expect((await offer()).statusCode).toBe(409);
-    const costly=await save(0,"60");
+    const costly=await save(0,"360");
     await expect(pub.decide(owner,costly)).rejects.toThrow(/贡献/);
     const cash=await save(1,"3",true);
     await expect(pub.decide(owner,cash)).rejects.toThrow(/佣金/);
@@ -191,6 +191,7 @@ it("only quotes a reviewed catalog, protects customer confirmations and logs a s
     const reviewed=await pub.receipts(1,{search:customer,state:"reviewed"});
     expect(reviewed).toMatchObject({total:1,rows:[{id:event.id,refundReview:1}]});
     expect(reviewed.rows?.[0]?.reviews).toHaveLength(2);
+    expect(reviewed.rows?.[0]?.reviews[0]).toMatchObject({returnedMinor:"750",dueMinor:"19650"});
     expect(reviewed.rows?.[0]?.reviews).toContainEqual(expect.objectContaining({basis:"full",requestedAt:String(now),terminatedAt:String(now),targetMinor:"20400",returnedMinor:"750",dueMinor:"19650"}));
     expect(JSON.stringify(reviewed)).not.toMatch(/evidence|consent|payment_ref|cause|subject/);
     expect(await reports(tomorrow-1).summary()).toMatchObject({activeCustomers:0,todayOrders:1,grossMinor:"20400",reviewedOrders:1});

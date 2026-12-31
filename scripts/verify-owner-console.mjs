@@ -156,7 +156,7 @@ async function checkCompanyOwners(){
  await status.getByRole('checkbox').check();
  await click('确认发布全站会员');
  await status.getByText('已发布 · 修订 1').waitFor();
- for(const total of ['20','57','108','204'])assert.ok((await status.innerText()).includes('¥'+total+'.00'));
+ for(const total of ['20','228'])assert.ok((await status.innerText()).includes('¥'+total+'.00'));
  // A synthetic transaction in the same disposable database, with no provider call.
  const buyer={issuer:COMPANY_ISSUER,application:'simulation',subject:'disposable-subject-0'};
  const provision=await fixture.inject({method:'POST',url:'/v1/customer',
@@ -169,14 +169,14 @@ async function checkCompanyOwners(){
  await reviews.run(buyer,{action:'confirm',id:quote.id,agreed:true,digest});
  const ledger=new PrepaidLedger(db);
  await ledger.record(buyer,{id:quote.id,paidAt:Date.now(),reference:randomUUID(),currency:'CNY',
-   amountMinor:20400,conflictReview:'excluded'});
+   amountMinor:22800,conflictReview:'excluded'});
  await click('审核撤回');
  assert.equal(await status.getByRole('checkbox').isChecked(),false);
  await status.getByLabel('操作原因').fill('仅限隔离测试环境撤回');
  await status.getByRole('checkbox').check();
  await click('确认撤回全站会员');
  await status.getByText('全站会员尚未发布').waitFor();
- checks.push('Named MFA owner published and withdrew all four test terms with independent confirmations.');
+ checks.push('Named MFA owner published and withdrew both test terms with independent confirmations.');
  await click('历史方案');
  await tab.getByText(/分应用价格仅供查阅/).waitFor();
  assert.equal(await tab.getByRole('button',{name:/仅保存草稿|审核并发布价格/}).count(),0);
@@ -185,14 +185,14 @@ async function checkCompanyOwners(){
  await tab.getByText(/¥29(?:.00)?/).first().waitFor();
  await click('系统总览');
  const summary=tab.getByRole('region',{name:'全站会员概览'});
- await summary.getByText('¥204.00').waitFor();
+ await summary.getByText('¥228.00').waitFor();
  await verifyCount(tab,'注册客户数','2');
  await verifyCount(tab,'积分客户数','1');
  await click('客户表');
  const row=tab.getByRole('row').filter({hasText:'River'});
  await row.getByRole('button',{name:/查看订单/}).click();
  const orders=tab.getByRole('region',{name:'全站会员订阅记录'});
- await orders.locator('summary').filter({hasText:/12 个月 · ¥204.00 · 有效/}).click();
+ await orders.locator('summary').filter({hasText:/12 个月 · ¥228.00 · 有效/}).click();
  await orders.getByText(quote.id,{exact:false}).waitFor();
  assert.match(await orders.getByLabel('订单号或客户编号').inputValue(),/^[1-9][0-9]*$/);
  const {requestedAt}=await reviews.requestRefund(buyer,{action:'request_refund',id:quote.id,reason:'service',confirmed:true});
@@ -205,7 +205,7 @@ async function checkCompanyOwners(){
  await orders.getByLabel('筛选订单').selectOption('reviewed');
  await orders.locator('summary').filter({hasText:'已停服'}).click();
  await orders.getByText(/复核 · 全额退款/).waitFor();
- await orders.getByText(/已记录退回 ¥7.50.*当时待退 ¥196.50/).waitFor();
+ await orders.getByText(/已记录退回 ¥7.50.*当时待退 ¥220.50/).waitFor();
  await tab.screenshot({path:'artifacts-owners/order-review.png',fullPage:true});
  await orders.getByLabel('订单号或客户编号').fill('invalid');
  await click('查询订单');
@@ -300,6 +300,17 @@ try{
  await page.getByRole('button',{name:'邀请与佣金',exact:true}).click();
  await page.getByText(/全站会员仅限直接邀请/).waitFor();
  await page.getByText(/佣金安全期 · 当前/).waitFor();
+ const companySwitch=page.getByRole('switch',{name:'全站提现'});
+ assert.equal(await companySwitch.getAttribute('aria-checked'),'false');
+ const ownSwitch=page.getByRole('switch',{name:member.code+' 个人提现许可'});
+ await ownSwitch.click();
+ assert.equal(await ownSwitch.getAttribute('aria-checked'),'true');
+ await page.getByLabel('变更原因',{exact:true}).fill('测试保留站内抵扣');
+ await page.getByRole('button',{name:'确认变更提现权限'}).click();
+ await page.getByText(/提现权限已保存/).waitFor();
+ await page.waitForFunction(()=>document.querySelector('[aria-label$="个人提现许可"]')?.getAttribute('aria-checked')==='false');
+ assert.equal(await companySwitch.getAttribute('aria-checked'),'false');
+ checks.push('Withdrawal defaults off, per-customer restriction independently persisted after confirmation.');
  assert.equal(await page.getByLabel('调整对象').count(),0);
  await page.getByRole('button',{name:'赠送与用量',exact:true}).click();
  const gifts=page.locator('details.benefits');

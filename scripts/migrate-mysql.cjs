@@ -804,6 +804,28 @@ MIGRATIONS.push({name:'000024_membership_refund_requests',statements:[
 ]});
 DOWN_TABLES.unshift('membership_refund_requests');
 
+MIGRATIONS.push({name:'000025_membership_commissions',statements:[
+ `CREATE TABLE IF NOT EXISTS membership_commissions (
+   review_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+   installment TINYINT UNSIGNED NOT NULL, payee_id BIGINT NOT NULL,
+   base_minor BIGINT UNSIGNED NOT NULL, bps SMALLINT UNSIGNED NOT NULL,
+   amount_minor BIGINT UNSIGNED NOT NULL, remaining_minor BIGINT UNSIGNED NOT NULL,
+   eligible_ms BIGINT UNSIGNED NOT NULL, cleared_ms BIGINT UNSIGNED NULL,
+   clearance VARCHAR(64) NOT NULL, evidence_ref VARCHAR(96) NULL, actor VARCHAR(64) NULL,
+   PRIMARY KEY(review_id,installment), INDEX cash_review(payee_id,eligible_ms),
+   FOREIGN KEY(review_id) REFERENCES membership_reviews(id), FOREIGN KEY(payee_id) REFERENCES users(id),
+   CHECK(installment BETWEEN 1 AND 12 AND bps<10000 AND remaining_minor<=amount_minor)
+ ) ENGINE=InnoDB`,
+ `CREATE TABLE IF NOT EXISTS membership_offsets (
+   review_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+   payee_id BIGINT NOT NULL, amount_minor BIGINT UNSIGNED NOT NULL,
+   restored_minor BIGINT UNSIGNED NOT NULL DEFAULT 0,
+   INDEX offset_balance(payee_id), FOREIGN KEY(review_id) REFERENCES membership_reviews(id),
+   FOREIGN KEY(payee_id) REFERENCES users(id), CHECK(amount_minor>0 AND restored_minor<=amount_minor)
+ ) ENGINE=InnoDB`
+]});
+DOWN_TABLES.unshift('membership_offsets','membership_commissions');
+
 function mysqlConfig() {
   return {
     ...require("../src/config/mysql-trust.cjs")(),

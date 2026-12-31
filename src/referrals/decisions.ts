@@ -109,13 +109,13 @@ export class ReferralDecisions {
       return {id,expires,...safe};
     });
   }
-  async confirm(actor:string,id:string,scope:'owner'|'code'='owner'){
+  async confirm(actor:string,id:string,scope:'owner'|'code'|'unlink'='owner'){
     return policyWrite(this.db,async c=>{
       const record=(await c.query<{decision:Review|string;expires_ms:number;confirmed_ms:number|null}>(`select decision,expires_ms,confirmed_ms
         from referral_reviews where id=$1 and actor=$2 for update`,[id,actor])).rows[0];
       if(!record)throw new ForbiddenError('请由原操作人重新核对。');
       const prior=decode<Review>(record.decision);
-      if((prior.kind==='code')!==(scope==='code'))throw new ForbiddenError('请核对操作权限。');
+      if((prior.kind==='code')!==(scope==='code') || scope==='unlink' && prior.kind!=='unlink')throw new ForbiddenError('请核对操作权限。');
       if(record.confirmed_ms!==null)return {id};
       const current=await inspect(c,prior,true),now=this.now();
       if(now>=Number(record.expires_ms)||prior.clearance!==current.clearance||prior.source!==current.source||prior.before!==current.before)

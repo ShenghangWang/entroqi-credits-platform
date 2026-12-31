@@ -2,10 +2,10 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { request } from '@/api/http'
 
-type Refund = { recordedAt:number; requestedAt:string; terminatedAt:string; basis:string; targetMinor:string; returnedMinor:string; dueMinor:string }
+type Refund = { recordedAt:number; requestedAt:string; terminatedAt:string; basis:string; targetMinor:string; restoreOffsetMinor:string; returnedMinor:string; dueMinor:string }
 const reasons = {change:'不再需要',service:'服务问题',billing:'付款问题',other:'其他'}
 type Receipt = {
-  id:string; customerId:string; termsVersion:string; amountMinor:string; months:string
+  id:string; customerId:string; termsVersion:string; amountMinor:string; offsetMinor:string; externalMinor:string; months:string
   requestedAt:number|null; requestReason:keyof typeof reasons|null
   starts:number; ends:number; paidAt:number; cancelledAt:number|null; reviews:Refund[]
 }
@@ -83,13 +83,14 @@ onBeforeUnmount(clear)
             <span v-else-if="r.requestedAt"> · 待复核</span>
           </summary>
           <p>订单 {{r.id}} · 条款 {{r.termsVersion}}</p>
+          <p v-if="r.offsetMinor!=='0'">余额抵扣 {{amount(r.offsetMinor)}} · 外部实付 {{amount(r.externalMinor)}}</p>
           <p>付款 {{time(r.paidAt)}} · 服务期 {{time(r.starts)}} 至 {{time(r.ends)}}</p>
           <p v-if="r.requestedAt && r.requestReason" class="review">收到退款申请 {{time(r.requestedAt)}} · {{reasons[r.requestReason]}}</p>
           <p v-if="r.cancelledAt">停服 {{time(r.cancelledAt)}}</p>
           <p v-for="(review,index) in r.reviews" :key="index" class="review">
             {{time(review.recordedAt)}} 复核 · {{basis(review.basis)}}<br/>
             申请 {{time(Number(review.requestedAt))}} · 终止 {{time(Number(review.terminatedAt))}}<br/>
-            应退 {{amount(review.targetMinor)}} · 已记录退回 {{amount(review.returnedMinor)}} ·
+            应退 {{amount(review.targetMinor)}} · <template v-if="review.restoreOffsetMinor!=='0'">其中退回余额 {{amount(review.restoreOffsetMinor)}} · </template>已记录退回 {{amount(review.returnedMinor)}} ·
             当时待退 {{amount(review.dueMinor)}}
           </p>
           <p v-if="r.reviews.length">复核记录仅供核对。实际退款请查支付渠道凭证。</p>

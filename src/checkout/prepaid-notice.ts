@@ -37,20 +37,20 @@ export function prepaidNotice(term: Allocation, policy: OfferPolicy, locale: "zh
     ? "After two full months the regular-rate estimate is " + example + " back. Unused monthly allocations total " + allocated + ". Actual time-based relief depends on the dates and applicable rights."
     : "例如使用整两个月后，按常规月价重算预计退 " + example + "，按未用月分摊合计 " + allocated + "。按时长计算的退款取决于实际日期及适用权益。";
   const reward = english
-    ? (policy.discountBps ? "Each qualifying direct invitee’s first payment earns the inviter one " + discount + " discount month at the selected term’s monthly rate. " : "New discount awards are off. ") +
-      "One per month. Windows run consecutively after prepaid coverage and queued months, even if you stop subscribing. Unused months expire. A code alone does not reduce the buyer’s price."
-    : (policy.discountBps ? "每位合格的直接受邀人首次付款，邀请人可获一个优惠月，按所选期限月均价减免 " + discount + "。" : "现已关闭新增优惠月。") +
-      "每月限用一次。从已付期限和已排优惠结束后连续计时，无订阅也计时，过期不补。填写邀请码本身不减买家费用。";
+    ? (policy.discountBps ? "A valid direct invitation gives the buyer " + discount + " off the first month of the first paid order only. " : "Invitation discounts are off. ") +
+      "Later months and returning customers pay the plan rate. Inviters receive no new discount months."
+    : (policy.discountBps ? "使用有效邀请码，受邀人仅首次付款的第一个月减免 " + discount + "。" : "邀请优惠已关闭。") +
+      "后续月份、续费及停订后再购均按所选方案原价。邀请人不再获得优惠月。";
   const cash = english
-    ? (policy.commissionBps ? "Separately approved inviters only. " + commission + " of the actual first month, once. Review after at least " + policy.holdDays + " days and resolution of refund risk. " : "Commission is off. ") +
-      "No signup or indirect rewards. Disclose any benefit when sharing. No personal rewards for conflicts such as directing your students to buy. Refunds can reverse awards."
-    : (policy.commissionBps ? "仅另行审核通过的邀请人可按首笔实付首月分摊额的 " + commission + " 计佣一次。至少 " + policy.holdDays + " 天且退款风险解除后再审核。" : "佣金关闭。") +
-      "注册及间接邀请无奖励。分享时请说明可能受益。不得因引导自己的学生购买等利益冲突获得个人奖励。退款可撤销奖励。";
+    ? (policy.commissionBps ? "Approved direct inviters earn " + commission + " on each month's external payment, including renewals after a gap. Each month must end, pass a " + policy.holdDays + "-day hold and clear refund review before use. " : "Commission is off. ") +
+      "No signup, indirect or conflicted rewards, including teachers directing their own students to purchase. Disclose benefits. Refunds may reverse commission. Cleared balances can offset membership charges. Refunds restore the corresponding balance instead of converting it to cash. Withdrawals are off by default and require company and individual permission plus manual review."
+    : (policy.commissionBps ? "符合条件的直接邀请人可按每月外部实付额的 " + commission + " 计佣，包含停订后续费。每月服务结束、满 " + policy.holdDays + " 天观察期并通过退款审核后方可使用。" : "佣金关闭。") +
+      "注册、间接邀请及引导自己的学生购买等利益冲突均不计佣。分享时请披露利益。退款可能冲回佣金，已核准余额可抵扣会员费，退款按比例退回抵扣余额。提现默认关闭，须平台和个人均允许并经人工审核。";
   const scope = english
     ? "Includes scenario comparison ZIPs and both Atlases’ full concept details and research downloads. Separately metered services are excluded. Access follows verified payment for the dates shown. Early renewals follow existing paid coverage. New prices apply only to future orders. Contact us if access is late or missing."
     : "包含情景对比 ZIP、两款图谱的完整概念详情与研究资料下载。不含单独计量的服务。核实付款后按订单所列期间在线提供服务。提前续订从已付期限结束时开始。调价仅影响新订单。未按时开通请联系我们。";
-  const acknowledgment = english ? "I have read and agree to the price, coverage, reward expiry and early refund rules. My statutory rights remain intact."
-    : "我已阅读并同意价格、服务期限、优惠过期及提前退款规则。法定权益不受影响。";
+  const acknowledgment = english ? "I have read and agree to the price, coverage, invitation terms and early refund rules. My statutory rights remain intact."
+    : "我已阅读并同意价格、服务期限、邀请规则及提前退款规则。法定权益不受影响。";
   const button = english ? "Confirm terms · no payment" : "确认条款（不付款）";
   return { purchase, scope, refund, illustration, reward, cash, acknowledgment, button };
 }

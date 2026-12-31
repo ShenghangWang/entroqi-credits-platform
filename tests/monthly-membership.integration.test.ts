@@ -80,9 +80,9 @@ it("isolates owner reviews, prevents stale writes and keeps concurrent revisions
       const products = await app.inject({headers, url: '/api/v1/platform/pricing/products'});
       expect(products.json<{data:{membershipEditor:unknown}}>().data.membershipEditor).toEqual({
         defaultView: "membership", monthly: "20.00",
-        prepaid: {quarterly:"19.00", halfYear:"18.00", annual:"17.00", discountEnabled:true, commissionEnabled:false},
-        discountBps:2500, commissionBps:2500, commissionBasis:"first_paid_month",
-        personalEligibilityDefault:false, settlementReview:"manual", renewal:"manual", draftOnly:true,
+        prepaid: {annual:"19.00", discountEnabled:true, commissionEnabled:false},
+        discountBps:2000, commissionBps:1500, commissionBasis:"each_paid_month",
+        withdrawalsDefault:false, settlementReview:"manual", renewal:"manual", draftOnly:true,
       });
     }
     expect((await post({...a, origin:"https://another.invalid"}, "/preview", proposal)).statusCode).toBe(403);

@@ -73,7 +73,7 @@ export class RestrictedMembershipOrder {
     if (acceptedAt === null || proof !== approval.proof || quote.versionId !== approval.versionId ||
         quote.termsVersion !== approval.termsVersion || !quote.firstPurchase || quote.currency !== "CNY" ||
         quote.term.months !== 1 || quote.term.lines.length !== 1 || quote.term.start !== quote.offeredAt ||
-        quote.term.totalMinor !== 2000 || line?.baseMinor !== 2000 || line.paidMinor !== 2000 || line.reward !== null ||
+        quote.offsetMinor !== 0 || quote.term.totalMinor !== 2000 || line?.baseMinor !== 2000 || line.paidMinor !== 2000 || line.reward !== null ||
         quote.policy.commissionBps !== 0 || quote.applications.length !== companyApplications.length ||
         companyApplications.some(p => !quote.applications.includes(p.application))) throw mismatch();
     const now = this.now();
